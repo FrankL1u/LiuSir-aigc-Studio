@@ -1,0 +1,27 @@
+/* @radix-ui/colors 3.0.0, sRGB values. See radix-colors.LICENSE. */
+:root {
+  --mauve-1: light-dark(#fdfcfd, #121113);
+  --mauve-2: light-dark(#faf9fb, #1a191b);
+  --mauve-3: light-dark(#f2eff3, #232225);
+  --mauve-4: light-dark(#eae7ec, #2b292d);
+  --mauve-5: light-dark(#e3dfe6, #323035);
+  --mauve-6: light-dark(#dbd8e0, #3c393f);
+  --mauve-7: light-dark(#d0cdd7, #49474e);
+  --mauve-8: light-dark(#bcbac7, #625f69);
+  --mauve-9: light-dark(#8e8c99, #6f6d78);
+  --mauve-10: light-dark(#84828e, #7c7a85);
+  --mauve-11: light-dark(#65636d, #b5b2bc);
+  --mauve-12: light-dark(#211f26, #eeeef0);
+  --violet-1: light-dark(#fdfcfe, #14121f);
+  --violet-2: light-dark(#faf8ff, #1b1525);
+  --violet-3: light-dark(#f4f0fe, #291f43);
+  --violet-4: light-dark(#ebe4ff, #33255b);
+  --violet-5: light-dark(#e1d9ff, #3c2e69);
+  --violet-6: light-dark(#d4cafe, #473876);
+  --violet-7: light-dark(#c2b5f5, #56468b);
+  --violet-8: light-dark(#aa99ec, #6958ad);
+  --violet-9: light-dark(#6e56cf, #6e56cf);
+  --violet-10: light-dark(#654dc4, #7d66d9);
+  --violet-11: light-dark(#6550b9, #baa7ff);
+  --violet-12: light-dark(#2f265f, #e2ddfe);
+}

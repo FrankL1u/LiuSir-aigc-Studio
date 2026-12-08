@@ -1,0 +1,6 @@
+interface:
+  display_name: "AI分镜导演"
+  short_description: "按题材设计电影摄影与专业光学，交付可读分镜、镜头参考和提示词编写依据。"
+  default_prompt: "Use $liusir-storyboard to choose story-driven cinematography and optical setups, then deliver the requested storyboard and hand off selected shots for prompt writing."
+policy:
+  allow_implicit_invocation: true

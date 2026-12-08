@@ -1,0 +1,6 @@
+interface:
+  display_name: "视频生产与后期"
+  short_description: "生成和回看片段，选条编写剪辑单，完成试剪、混音字幕和整片交付"
+  default_prompt: "使用 $liusir-video-production，根据本次委托生成视频、编写剪辑单或剪成成片。"
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,4 @@
+interface:
+  display_name: "视频与配乐提示词"
+  short_description: "根据分镜规划单拍与多镜合生，编写六模块母稿、模型投送稿及成片配乐提示词"
+  default_prompt: "使用 $liusir-video-prompts 把选定的分镜整理为生成组，按目标模型编写视频提示词，或为指定段落编写配乐提示词。"

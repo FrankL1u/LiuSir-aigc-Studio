@@ -1,0 +1,64 @@
+/* Preview and track editor share the project desk's theme and navigation. */
+.film-desk { --film-active: var(--zs-ok); --film-wash: var(--zs-ok-wash); }
+.fd-work,.fd-timeline { background:var(--zs-paper); border:1px solid var(--zs-line); border-radius:10px; overflow:hidden }
+.fd-work { display:grid; grid-template-areas:"monitor bin"; grid-template-columns:minmax(0,1fr) clamp(230px,26%,340px); height:clamp(350px,53vh,590px) }
+.fd-work h3,.fd-timeline h3 { font-size:15px; margin:0 }
+.fd-bin { grid-area:bin; min-height:0; display:flex; flex-direction:column; border-left:1px solid var(--zs-line) }
+.fd-bin header,.fd-monitor header,.fd-timeline header { display:flex; align-items:center; gap:12px; padding:11px 16px; border-bottom:1px solid var(--zs-line) }
+.fd-bin header { justify-content:space-between }
+.fd-bin small,.fd-monitor header small,.fd-timeline small { font-size:12px; color:var(--zs-ink-500); font-variant-numeric:tabular-nums }
+.fd-sequence { flex:1; overflow:auto; padding:2px 8px 10px }
+.fd-sequence h4 { margin:14px 8px 5px; color:var(--zs-ink-500); font-size:11px }
+.fd-sequence button { border:0; cursor:pointer; width:100%; display:grid; grid-template-columns:22px minmax(0,1fr) auto; gap:7px; align-items:center; padding:10px 9px; background:transparent; text-align:left; color:inherit; border-radius:5px }
+.fd-sequence button:hover { background:var(--zs-surface-2) }
+.fd-sequence button[aria-pressed=true] { background:var(--film-wash); box-shadow:inset 3px 0 var(--film-active) }
+.fd-sequence strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px }
+.fd-sequence button span,.fd-transport output { font:12px/1.4 var(--zs-font-mono,monospace); font-variant-numeric:tabular-nums }
+.fd-sequence button span { color:var(--zs-ink-500) }
+.fd-monitor { grid-area:monitor; background:#151818; color:#f8f5ee; min-width:0; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr) 44px }
+.fd-monitor header { flex-wrap:wrap; gap:2px 12px; background:var(--zs-paper); color:var(--zs-ink-900,CanvasText); }
+.fd-monitor header h3 { overflow-wrap:anywhere }
+.fd-screen { display:grid; place-items:center; position:relative; min-width:0; min-height:0; overflow:hidden; container-type:size }
+.fd-screen video { width:100%; height:100%; object-fit:contain }
+.fd-screen .fd-still { width:min(100cqw,177.77cqh); max-height:100%; background:transparent; color:#d3dad3; font-size:18px }
+.fd-still>img { width:100%; height:100%; min-height:0 }
+.fd-screen [hidden] { display:none }
+.fd-badge { position:absolute; top:9px; left:10px; background:#111c19d9; color:white; border-radius:4px; padding:3px 7px; font-size:11px }
+.fd-transport { display:flex; align-items:center; gap:8px; padding:0 12px; border-top:1px solid #35403c }
+.fd-transport button { border:0; cursor:pointer; color:inherit; background:transparent; padding:3px 6px; font-size:17px }
+.fd-transport button:disabled { opacity:.35 }
+.fd-transport .fd-more { margin-left:auto; font-size:12px }
+.fd-timeline { margin:14px 0 }
+.fd-timeline header { display:flex; align-items:center; gap:12px }
+.fd-timeline select { margin-left:auto }
+.fd-timeline select,.fd-drawer select { padding:4px 6px; background:var(--zs-surface); color:inherit; border:1px solid var(--zs-line); border-radius:5px; font-size:12px; max-width:100% }
+.fd-tracks { display:grid; grid-template-columns:104px minmax(0,1fr) }
+.fd-labels { border-right:1px solid var(--zs-line); background:var(--zs-surface-2) }
+.fd-labels>* { display:flex; align-items:center; padding-left:10px; font-size:12px }
+.fd-labels>*,.fd-lanes>div { height:33px; border-bottom:1px solid var(--zs-line) }
+.fd-labels>:first-child,.fd-lanes>.fd-ruler { height:27px }
+.fd-labels>:nth-child(2),.fd-lanes>.fd-v { height:47px }
+.fd-scroll { overflow:auto }
+.fd-lanes { position:relative; min-width:100% }
+.fd-lanes>div { position:relative; overflow:hidden }
+.fd-lanes button { border:0; cursor:pointer; position:absolute; top:3px; bottom:3px; color:inherit; border-radius:4px; border-right:2px solid var(--zs-paper); text-align:left; padding:1px 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px }
+.fd-v button { background:var(--film-wash) }
+.fd-v button.on { background:#25614d; color:white }
+.fd-v button small { display:block; font-size:9px; color:inherit }
+.fd-t button { background:var(--zs-surface-3) }
+.fd-a button { background:var(--zs-accent-wash) }
+.fd-m { padding:5px 9px; color:var(--zs-ink-500); font-size:12px }
+.fd-m button { background:var(--zs-surface-2) }
+.fd-ruler { cursor:crosshair }
+.fd-ruler span { position:absolute; top:5px; font:11px monospace; color:var(--zs-ink-500); border-left:1px solid var(--zs-line-strong); padding-left:3px }
+.fd-needle { pointer-events:none; position:absolute; top:0; bottom:0; width:2px; background:var(--zs-signal) }
+.fd-needle::before { content:""; border:5px solid transparent; border-top-color:var(--zs-signal); position:absolute; left:-4px }
+.fd-timeline footer { font-size:11px }
+.fd-drawer li { margin:5px 0 }
+@media(max-width:780px) {
+  .fd-work { height:auto; grid-template-areas:"monitor" "bin"; grid-template-columns:minmax(0,1fr) }
+  .fd-monitor { height:clamp(260px,62vw,420px) }
+  .fd-bin { max-height:200px; border-left:0; border-top:1px solid var(--zs-line) }
+  .fd-tracks { grid-template-columns:84px }
+  .fd-timeline header small { display:none }
+}
