@@ -5,6 +5,8 @@ description: 根据已有素材或已定分镜执行视频生产与后期。支�
 
 # 视频生产与后期
 
+工作室项目（含 film-drama.json）按[资产与逐镜制作](../../references/资产与逐镜制作.md)选择保存位置、回读并登记。先核对本片《制作计划.json》（如有），沿用原镜号、工序和所选资产。视频分组与投送只覆盖受托生成的部分，保留其余镜头的实际制作方式。
+
 ## Outcome
 
 For a cut-list request, deliver the checked cut list. For a video request, deliver the actual video artifact requested. A finished-film request needs an assembled film; an explicitly requested single-shot video or video test stays within that scope. Storyboards, prompts and QC reports are supporting artifacts, not proof of video delivery.

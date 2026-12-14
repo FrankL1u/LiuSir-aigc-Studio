@@ -280,3 +280,19 @@ details.file-group > .files-list { border: 0; border-top: 1px solid var(--zs-lin
 .batch-nav select { border: 1px solid var(--zs-line); background: var(--zs-paper); border-radius: 6px; padding: 4px 8px; }
 .matrix .planned-row { cursor: default; color: var(--zs-ink-500); }
 .planned-mobile { display: flex; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--zs-line); color: var(--zs-ink-500); }
+
+.preview-version {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 10px 14px;
+  margin-block: 8px;
+  background: var(--studio-tint);
+  border-radius: 9px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.preview-version a { color: var(--zs-accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+.preview-version a + a { margin-inline-start: auto; color: var(--zs-ink-700); }
+.style-samples-host > h4 { margin: 12px 0 6px; }

@@ -817,6 +817,50 @@ class ProjectStore:
             self.project_tool.is_protected_project_text(relative.as_posix())
         )
 
+    def _preview_revision(self, root: Directory) -> str:
+        """Track creative files and the registry without reading their contents or render caches."""
+        digest = hashlib.sha256()
+
+        def scan(parent, parts):
+            try:
+                with parent.scandir() as entries:
+                    for entry in sorted(entries, key=lambda item: item.name):
+                        name = entry.name
+                        path = (*parts, name)
+                        if not parts and name not in (*STUDIO_FOLDERS, "film-drama.json", ".film-drama"):
+                            continue
+                        if parts == (".film-drama",):
+                            if name != "state.json":
+                                continue
+                        elif name != ".film-drama" and not studio_content_path(path) and path != ("film-drama.json",):
+                            continue
+                        if _entry_is_link(entry):
+                            continue
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name in {"制作工程", "渲染缓存", "渲染序列", "缓存", "检查", "工程", "底图"}:
+                                    continue
+                                if parts and parts[-1] == "制作成果" and name not in {"故事板", "分镜参考图", "视频片段", "视频素材"}:
+                                    continue
+                                child = parent.child(name)
+                                try:
+                                    scan(child, path)
+                                finally:
+                                    child.close()
+                            elif entry.is_file(follow_symlinks=False):
+                                info = entry.stat(follow_symlinks=False)
+                                digest.update(repr((path, info.st_mtime_ns, info.st_size, info.st_ino)).encode())
+                        except OSError:
+                            continue
+            except OSError:
+                return
+        scan(root, ())
+        return digest.hexdigest()
+
+    def preview_revision(self, project_id: str) -> str:
+        with self._pinned_project(project_id) as (directory, _root):
+            return self._preview_revision(directory) if self._is_studio(directory) else ""
+
     def tree(self, project_id: str) -> dict[str, Any]:
         with self._pinned_project(project_id) as (directory, _root):
             return self._tree_from_root(directory)
@@ -831,6 +875,7 @@ class ProjectStore:
 
         studio = self._is_studio(directory)
         text_extensions = STUDIO_TEXT_EXTENSIONS if studio else TEXT_EXTENSIONS
+        revision = self._preview_revision(directory) if studio else None
         registry = None
         if studio:
             raw, problem = self._read_document(directory, ".film-drama/state.json")
@@ -912,7 +957,8 @@ class ProjectStore:
                 if not studio and suffix not in text_extensions and suffix not in MEDIA_EXTENSIONS:
                     continue
                 try:
-                    size = entry.stat(follow_symlinks=False).st_size
+                    info = entry.stat(follow_symlinks=False)
+                    size = info.st_size
                 except OSError:
                     continue
                 kind = "text" if suffix in text_extensions else "media" if suffix in MEDIA_EXTENSIONS else "attachment"
@@ -930,6 +976,7 @@ class ProjectStore:
                         "type": kind,
                         "size": size,
                         "oversize": oversized,
+                        **({"modified": info.st_mtime_ns // 1000} if studio else {}),
                         **({"registered": relative in registry} if registry is not None else {}),
                         "writable": not studio and suffix in TEXT_EXTENSIONS
                         and not self._is_protected(PurePosixPath(relative)),
@@ -952,6 +999,7 @@ class ProjectStore:
             )
         return {
             "tree": tree,
+            "revision": revision,
             "warnings": warnings,
             "limits": {
                 "depth": None if studio else self.max_depth,
@@ -1236,6 +1284,56 @@ class ProjectStore:
                 return True
         return False
 
+    def _preview_docs(self, directory: Directory, base: str) -> dict:
+        """Resolve versioned siblings for display only. Never move the production pointers."""
+        previews = {}
+        for folder, names in (
+            ("设定集", ("视觉风格.md",)),
+            (base, views.STUDIO_EPISODE_DOCS),
+        ):
+            try:
+                with _open_parent_directory(directory, PurePosixPath(folder) / "_") as (parent, _):
+                    with parent.scandir() as iterator:
+                        entries = {}
+                        for entry in iterator:
+                            if entry.name.lower().endswith(".md") and entry.is_file(follow_symlinks=False) and not _entry_is_link(entry):
+                                with contextlib.suppress(OSError):
+                                    entries[entry.name] = entry.stat(follow_symlinks=False).st_mtime_ns
+            except OSError:
+                continue
+            for name in names:
+                pattern = views.studio_version_pattern(name)
+                candidates = []
+                for filename, modified in entries.items():
+                    m = pattern.fullmatch(filename)
+                    if not m or views.ARCHIVED.search(filename):
+                        continue
+                    candidates.append((tuple(map(int, m[1].split("."))), modified, filename, m[1]))
+                if not candidates:
+                    continue
+                current = f"{folder}/{name}" if name in entries else None
+                original = None
+                if current:
+                    text, _ = self._read_document(directory, current)
+                    heading = (text or "").lstrip().partition("\n")[0]
+                    match = re.search(r"(?<![A-Za-z])v(\d{1,8}(?:\.\d{1,8})*)", heading, re.I)
+                    original = match[1] if match else None
+                for version, modified, filename, label in sorted(candidates, reverse=True):
+                    if current:
+                        if original and version <= tuple(map(int, original.split("."))):
+                            break
+                        if not original and modified <= entries[name]:
+                            continue
+                    candidate = f"{folder}/{filename}"
+                    text, problem = self._read_document(directory, candidate)
+                    if problem or not text or not text.strip():
+                        continue
+                    key = views.SETTINGS if folder == "设定集" else name
+                    previews[key] = {"path": candidate, "version": "v" + label, "base": current,
+                                     "baseVersion": "v" + original if original else ""}
+                    break
+        return previews
+
     def _read_episode(
         self, directory: Directory, base: str, episode: str
     ) -> tuple[dict[str, Any], dict[str, str | None], list[str]]:
@@ -1243,8 +1341,10 @@ class ProjectStore:
         texts: dict[str, str | None] = {}
         paths: dict[str, str | None] = {}
         unreadable: list[str] = []
+        previews = self._preview_docs(directory, base) if studio else {}
         for name in (*views.CREATOR_DOCUMENTS, views.CUT_LIST):
             relative = "设定集/视觉风格.md" if studio and name == views.SETTINGS else f"{base}/{name}"
+            relative = previews.get(name, {}).get("path", relative)
             text, problem = self._read_document(directory, relative)
             texts[name] = text
             paths[name] = relative if text is not None or problem else None
@@ -1263,8 +1363,10 @@ class ProjectStore:
         prompts = []
         if studio:
             files = self._folder_entries(directory, base)
-            for name in ("剧本构思.md", "导演方案.md", "生成分组表.md", "配乐提示词.md"):
-                if files.get(name) == "file":
+            for name in ("剧本构思.md", "导演方案.md", "生成分组表.md", "配乐提示词.md", "制作计划.json"):
+                if name in previews:
+                    paths[name] = previews[name]["path"]
+                elif files.get(name) == "file":
                     paths[name] = f"{base}/{name}"
             for subdir in ("视频提示词", "视频提示词/模型投送稿"):
                 for name, kind in sorted(self._folder_entries(directory, f"{base}/{subdir}").items()):
@@ -1272,17 +1374,37 @@ class ProjectStore:
                         prompts.append(f"{base}/{subdir}/{name}")
         parsed = views.read_episode(episode, texts, review_text, studio=studio, prompt_files=bool(prompts))
         if studio:
+            parsed["previews"] = previews
             items = []
             image_prompts = []
-            for category, label in (("人物", "人物"), ("场景", "地点"), ("道具", "道具")):
+            adopted = {}
+            catalog, problem = self._read_document(directory, "设定集/资产登记.json")
+            if problem:
+                unreadable.append(problem)
+            if catalog is not None:
+                try:
+                    for entry in json.loads(catalog)["assets"]:
+                        adopted[entry["contract"]] = entry
+                except (ValueError, KeyError, TypeError):
+                    adopted.clear()
+                    unreadable.append("无法读取设定集/资产登记.json，请检查采用记录。")
+            for category, category_kind in sorted(self._folder_entries(directory, "设定集").items()):
+                if (category_kind != "dir" or category in ("风格样张", "视觉风格样张")
+                        or not studio_content_path(("设定集", category))):
+                    continue
+                label = {"角色": "人物", "场景": "地点"}.get(category, category)
                 for folder, kind in sorted(self._folder_entries(directory, f"设定集/{category}").items()):
-                    if kind != "dir":
+                    if kind != "dir" or not studio_content_path(("设定集", category, folder)):
                         continue
-                    asset_path = f"设定集/{category}/{folder}/资产设定.json"
                     asset_dir = f"设定集/{category}/{folder}"
-                    for filename, filekind in sorted(self._folder_entries(directory, asset_dir).items()):
+                    entries = self._folder_entries(directory, asset_dir)
+                    contract = next((f for f in ("资产设定.json", "资产合同.json") if entries.get(f) == "file"), None)
+                    for filename, filekind in sorted(entries.items()):
                         if filekind == "file" and filename.lower().endswith((".txt", ".md")) and re.search(r"提示词|原词|prompt", filename, re.I):
                             image_prompts.append(f"{asset_dir}/{filename}")
+                    if not contract:
+                        continue
+                    asset_path = f"{asset_dir}/{contract}"
                     raw, problem = self._read_document(directory, asset_path)
                     if problem:
                         unreadable.append(problem)
@@ -1290,18 +1412,59 @@ class ProjectStore:
                         continue
                     try:
                         asset = json.loads(raw)
-                        if not isinstance(asset, dict) or not isinstance(asset.get("name"), str):
+                        if not isinstance(asset, dict) or not isinstance(asset.get("reference_images", []), list):
                             raise ValueError
                     except ValueError:
                         unreadable.append(f"无法读取 {asset_path}")
                         continue
                     features = asset.get("locked_features")
                     fields = {k: v for k, v in features.items() if isinstance(v, str)} if isinstance(features, dict) else {}
-                    items.append({"name": asset["name"], "cat": label, "fields": fields, "desc": [],
+                    name = asset.get("name")
+                    if not isinstance(name, str) or not name.strip():
+                        name = folder.partition("_")[2] or folder
+                    entry = adopted.get(asset_path)
+                    selected = bool(entry and entry.get("asset_id") == asset.get("asset_id")
+                                    and entry.get("version") == asset.get("version")
+                                    and (entry.get("files") or entry.get("reference_images"))
+                                    and all(isinstance(entry.get(k, []), list) and isinstance(asset.get(k, []), list)
+                                            and all(ref in asset[k] for ref in entry.get(k, []))
+                                            for k in ("files", "reference_images")))
+                    refs = []
+                    for ref in asset.get("reference_images", []):
+                        if not isinstance(ref, str):
+                            continue
+                        if contract == "资产合同.json" and "/" not in ref:
+                            ref = f"{asset_dir}/{ref}"
+                        if studio_content_path(PurePosixPath(ref).parts) and self._media_available(directory, ref):
+                            refs.append(ref)
+                        else:
+                            unreadable.append(f"{name} 未找到参考图 {ref}")
+                    if entry and not selected:
+                        unreadable.append(f"{name} 的采用记录与当前合同版本不符。")
+                    items.append({"name": name, "cat": label, "fields": fields, "desc": [],
+                                  "adopted": selected, "assetId": asset.get("asset_id"),
                                   "designators": [], "locks": [], "source": asset_path,
-                                  "references": [r for r in asset.get("reference_images") or []
-                                                 if isinstance(r, str) and r.startswith(asset_dir + "/")
-                                                 and self._media_available(directory, r)]})
+                                  "references": refs, "selection": entry if selected else None})
+            if "制作计划.json" in paths and parsed.get("board"):
+                raw, problem = self._read_document(directory, paths["制作计划.json"])
+                try:
+                    if not raw:
+                        raise ValueError(problem or "文件为空")
+                    links = views.production_links(json.loads(raw), parsed["board"], base)
+                    contracts = {item["source"] for item in items}
+                    for shot in parsed["board"]["shots"]:
+                        link = links.get(views.shot_key(str(shot["n"])))
+                        if not link:
+                            continue
+                        for path in link["assets"]:
+                            if path not in contracts:
+                                unreadable.append(f"镜{shot['n']} 未找到资产合同 {path}")
+                        for path in (link.get("reference"), link.get("panel", {}).get("path")):
+                            if path and not self._media_available(directory, path):
+                                unreadable.append(f"镜{shot['n']} 未找到指定图片 {path}")
+                        shot["production"] = link
+                except (TypeError, ValueError) as exc:
+                    unreadable.append(f"制作计划无法关联分镜：{exc}")
             parsed["imagePromptFiles"] = image_prompts
             if items:
                 parsed["settings"] = {"items": items, "era": {"period": "", "facets": []}, "form": ""}
@@ -1770,6 +1933,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 self._json(
                     HTTPStatus.OK, self.server.store.status(self._one(query, "project"))
                 )
+                return
+            if path == "/api/preview-revision":
+                self._json(HTTPStatus.OK, {"revision": self.server.store.preview_revision(self._one(query, "project"))})
                 return
             if path == "/api/tree":
                 self._json(

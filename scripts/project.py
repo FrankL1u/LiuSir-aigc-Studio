@@ -1,5 +1,6 @@
 """工作室项目清单、文件登记与接手。仅使用 Python 标准库。"""
 import argparse
+from collections import defaultdict, deque
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -12,11 +13,16 @@ import tempfile
 import uuid
 
 sys.dont_write_bytecode = True
-from formats import HEADINGS, check_document
+if __package__:
+    from .formats import HEADINGS, check_document
+    from .studio_rules import asset_contract_for, required_record, routing_issue
+else:
+    from formats import HEADINGS, check_document
+    from studio_rules import asset_contract_for, required_record, routing_issue
 
 CONFIG = "film-drama.json"
 STATE = ".film-drama/state.json"
-TYPES = ("微电影", "短剧", "漫剧", "广告", "MV", "UGC vlog")
+TYPES = ("微电影", "短剧", "漫剧", "广告", "MV", "UGC vlog", "动画", "纪实", "混合制作")
 FOLDERS = ("输入", "项目开发", "设定集", "影片", "创作者决策", "审查", "交付")
 INTAKE_FIELDS = {
     "type": ("这部作品是什么片型？", TYPES),
@@ -214,9 +220,18 @@ def save_text(root, args):
 def register(root, records, args):
     old = records.copy()
     for name in args.files:
-        path = inspect(root, name)
+        path = artifact(root, name)
+        dependencies = {}
+
+        def lookup(ref):
+            target = artifact(root, ref)
+            dependencies[target.relative_to(root).as_posix()] = digest(target)
+            return target
+
         name = path.relative_to(root).as_posix()
         prev = old.get(name, {})
+        checksum = digest(path)
+        check_document(root, path, lookup, require_source=prev.get("sha256") != checksum)
         if args.ref is None and not args.clear_refs:
             refs = prev.get("refs", {})
         else:
@@ -226,8 +241,32 @@ def register(root, records, args):
                 if ref_path == path:
                     raise ValueError(f"文件不能引用自身：{name}")
                 refs[ref_path.relative_to(root).as_posix()] = digest(ref_path)
-        records[name] = {"sha256": digest(path), "refs": refs}
+        previous_auto = set(prev.get("auto_refs", []))
+        refs = {k: v for k, v in refs.items() if k not in previous_auto or args.ref is not None}
+        if path.name in ("资产设定.json", "资产登记.json", "制作计划.json", "剪辑单.md"):
+            refs.update(dependencies)
+            records[name] = {"sha256": checksum, "refs": refs, "auto_refs": sorted(dependencies)}
+        else:
+            records[name] = {"sha256": checksum, "refs": refs}
     return {"registered": [Path(p).as_posix() for p in args.files]}
+
+
+def impact(root, records, names):
+    """Trace recorded references only. A dependency calls for review, not automatic regeneration."""
+    sources = {artifact(root, name).relative_to(root).as_posix() for name in names}
+    users = defaultdict(set)
+    for name, row in records.items():
+        for ref in row.get("refs", {}):
+            users[ref].add(name)
+    reached = set(sources)
+    queue = deque(sources)
+    while queue:
+        for name in users[queue.popleft()] - reached:
+            reached.add(name)
+            queue.append(name)
+    return {"sources": sorted(sources), "unregistered": sorted(sources - records.keys()),
+            "dependents": {name: sorted(reached.intersection(records[name]["refs"]))
+                           for name in sorted(reached - sources)}}
 
 
 def states(root, records, full):
@@ -255,17 +294,41 @@ def unregistered_files(root, records):
                   not any(part.startswith(".") for part in p.relative_to(root).parts))
 
 
+def audit_assets(root, records, pending, problems):
+    active = (name for name in pending if name.startswith("设定集/") and required_record(name))
+    contracts = {asset_contract_for(name) for name in (*records, *active) if name.startswith("设定集/")}
+    ids = {}
+    for relative in sorted(c for c in contracts if c):
+        key = relative.as_posix()
+        try:
+            path = local(root, key)
+            if not path.exists():
+                if local(root, relative.with_name("资产合同.json")).is_file():
+                    problems.setdefault(key, "旧版资产合同可供查阅，正式发布时请核对并补齐资产设定")
+                else:
+                    problems.setdefault(key, "资产目录缺少资产设定.json")
+                continue
+            identifier = read(path).get("asset_id")
+            if isinstance(identifier, str) and identifier:
+                if identifier in ids:
+                    problems[key] = f"资产编号 {identifier} 与 {ids[identifier]} 重复"
+                else:
+                    ids[identifier] = key
+        except (OSError, ValueError) as exc:
+            problems.setdefault(key, str(exc))
+
+
 def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("init", "intake", "configure", "save-text", "register", "status", "check"):
+    for command in ("init", "intake", "configure", "save-text", "register", "status", "check", "impact"):
         sub = commands.add_parser(command)
         sub.add_argument("path", type=Path)
         if command in ("init", "intake", "configure"):
             for field in ("title", "aspect", "duration", "platform", "versions", "audience",
                           "medium", "materials", "language", "prompt-language", "content", "source"):
                 sub.add_argument("--" + field)
-            sub.add_argument("--type", choices=TYPES)
+            sub.add_argument("--type", help="片型，可填写选项之外的类型")
             sub.add_argument("--count", type=int)
         if command == "intake":
             sub.add_argument("--work-name", help="在当前工作区中建立或继续的作品子目录名")
@@ -275,8 +338,9 @@ def cli():
             cover.add_argument("--clear-cover", action="store_true", help="清除当前作品封面的引用")
             sub.add_argument("--defer", action="append", choices=(*INTAKE_FIELDS, "source", "materials", "platform"), default=[],
                              help="记录本次答为待定的字段，可重复")
+        if command in ("register", "impact"):
+            sub.add_argument("files", nargs="+", help="项目相对路径，impact 从变更前的依据查下游引用")
         if command == "register":
-            sub.add_argument("files", nargs="+")
             group = sub.add_mutually_exclusive_group()
             group.add_argument("--ref", action="append")
             group.add_argument("--clear-refs", action="store_true")
@@ -346,26 +410,45 @@ def cli():
             result = register(root, state["artifacts"], args)
             save(local(root, STATE), state)
             return result, 0
+        if args.command == "impact":
+            return impact(root, state["artifacts"], args.files), 0
         records = states(root, state["artifacts"], args.command == "check")
         pending = unregistered_files(root, records)
         if args.command == "check":
             problems = {k: v for k, v in records.items() if v != "一致"}
             if cfg["cover"] is not None:
                 try:
-                    cover_path(root, cfg["cover"])
+                    cover = cover_path(root, cfg["cover"])
+                    if cover.startswith("输入/") and cover not in records:
+                        problems[cover] = "作品封面使用的输入原件尚未登记"
                 except (ValueError, OSError) as exc:
                     problems["cover"] = str(exc)
             for name in (*FOLDERS, *films(cfg["count"])):
                 if not local(root, name).is_dir():
                     problems[name] = "作品目录缺失"
+            asset_dirs = {Path(name).parts[:3] for name in (*records, *pending)
+                          if name.startswith("设定集/") and name.endswith("/资产设定.json")}
             for item in pending:
                 path = Path(item)
-                if (path.name in HEADINGS or path.name in ("剪辑单.md", "分镜.md", "资产登记.json", "资产设定.json")
+                issue = routing_issue(item)
+                if issue or required_record(item, asset_dirs):
+                    problems[item] = issue or "产物尚未登记，请回读后 register（候选稿也须登记，无需确认采用）"
+                if (path.name in HEADINGS or path.name in ("剪辑单.md", "分镜.md", "资产登记.json", "资产设定.json", "制作计划.json")
                         or path.parent.name == "视频提示词"):
                     try:
                         inspect(root, item)
                     except (OSError, ValueError, TypeError, KeyError) as exc:
                         problems[item] = str(exc)
+            audit_assets(root, records, pending, problems)
+            for name, item in state["artifacts"].items():
+                for ref in item.get("refs", {}):
+                    if ref in records:
+                        continue
+                    if ref.startswith("输入/"):
+                        problems.setdefault(ref, f"被 {name} 使用的输入原件尚未登记，请回读后 register")
+                    elif (Path(ref).parts[0] in ("设定集", "影片") and
+                          (ref in item.get("auto_refs", []) or required_record(ref, asset_dirs))):
+                        problems.setdefault(ref, f"被 {name} 使用，尚未独立登记")
             return {"checked": len(records), "unregistered": pending, "problems": problems}, int(bool(problems))
         units = films(cfg["count"])
         current = next((u for u in units if (root / u) in (target, *target.parents)), None)

@@ -49,7 +49,7 @@ const CONTENT_META = {
   sources: { label: "原始资料" },
   analysis: { label: "原著分析" },
   project: { label: "项目设定" },
-  cast: { label: "人物场景" },
+  cast: { label: "资产设定" },
   story: { label: "故事与剧本" },
   prompts: { label: "生成文案" },
   visual: { label: "画面设计" },
@@ -105,7 +105,7 @@ const STUDIO_VIEWS = {
   script: ["剧本与导演", "剧本构思、正式剧本、导演方案及项目开发记录"],
   board: ["分镜", "文字分镜、按场故事板、单镜参考图和分组提示词"],
   style: ["视觉风格", "全片视觉风格、样张与生成原词"],
-  settings: ["资产设定", "人物、场景和道具设定及参考图"],
+  settings: ["资产设定", "各类资产、版本、素材与使用镜头"],
   film: ["剪辑与成片", "视频片段、声音素材、剪辑单、成片和交付文件"],
 };
 const VIEW_DOCS = { script: "剧本.md", settings: "视觉设定.md", board: "分镜.md", film: "剪辑单.md", review: "review" };
@@ -219,14 +219,14 @@ function studioSection(path) {
   if (root === "审查") return "review";
   if (root === "交付") return "delivery";
   if (root === "创作者决策") return "decisions";
-  if (root === "设定集") return ["人物", "道具", "场景"].includes(parts[0]) ? "cast" : "visual";
+  if (root === "设定集") return parts.length > 1 && !["风格样张", "视觉风格样张"].includes(parts[0]) ? "cast" : "visual";
   if (root !== "影片") return "project";
   if (EPISODE_ID.test(parts[0])) parts.shift();
   const [area, group] = parts;
   if (area === "制作成果") return ["故事板", "分镜参考图"].includes(group) ? "storyboard" : "production";
-  if (["分镜.md", "分场依据"].includes(area)) return "storyboard";
+  if (["分镜.md", "分场依据", "制作计划.json"].includes(area)) return "storyboard";
   if (area === "生成分组表.md" || area?.includes("提示词")) return "prompts";
-  if (area === "剪辑单.md") return "production";
+  if (area === "剪辑单.md" || area === "制作工程") return "production";
   return ["剧本.md", "导演方案.md", "剧本构思.md"].includes(area) ? "story" : "other";
 }
 
@@ -452,6 +452,23 @@ function reviewNeedsAttention(row, review = null) {
   return Boolean(row?.has?.review) && !reviewPassed(row, review);
 }
 
+// Rank preview files independently of adoption and production records.
+function previewVersion(path) {
+  const stem = path.replace(/\.[^./]+$/, "");
+  return [...stem.matchAll(/(?:^|[/_. -])v(\d+(?:\.\d+)*)(?=$|[/_. -])/ig)].at(-1)?.[1] || "";
+}
+
+function newestFirst(a, b) {
+  const va = previewVersion(a.path), vb = previewVersion(b.path);
+  return vb.localeCompare(va, "en", {numeric:true}) ||
+    (b.modified || 0) - (a.modified || 0) || b.path.localeCompare(a.path, "zh", {numeric:true});
+}
+
+function previewable(file) {
+  return !file.oversize && !/(?:存档|归档|已弃用|废稿|备份|已淘汰|已否决)/.test(file.path) &&
+    !processFolder.test(file.path) && !processImage.test(file.path);
+}
+
 async function loadStudioWorkflows(series, tree, project) {
   const rows = series.episodes.filter(row => row.studioDocs);
   if (!Object.hasOwn(series, "cover") && S.projects.some(item => item.id === project && item.kind === "studio")) {
@@ -481,13 +498,18 @@ async function loadStudioWorkflows(series, tree, project) {
     const masters = (row.promptFiles || []).filter(p => !p.includes("/模型投送稿/"));
     const deliveries = under("视频提示词/模型投送稿", /\.(md|txt)$/i).map(f => f.path);
     const filesOf = dir => under("制作成果/" + dir, /\.(png|jpe?g|webp|avif|gif)$/i);
-    const boards = filesOf("故事板").sort((a,b) => a.path.localeCompare(b.path, "zh", {numeric:true}));
+    const visiblePreview = previewable;
     const notes = new Set(under("制作成果/故事板", /\.md$/i).map(file => file.path));
+    const boards = filesOf("故事板").filter(visiblePreview).filter(file =>
+      /(?:故事板|第\s*\d+\s*页|page[_ -]?\d+)/i.test(file.name) ||
+      notes.has(file.path.replace(/\.[^.]+$/, "_原词.md"))).sort(newestFirst);
     await Promise.all(boards.map(async board => {
       const path = board.path.replace(/\.[^.]+$/, "_原词.md");
-      if (notes.has(path)) board.panelLayout = boardPanelLayout(await read(path));
+      const record = path.slice(0, path.lastIndexOf("/") + 1) + "出图记录.md";
+      const source = notes.has(path) ? path : notes.has(record) ? record : null;
+      if (source) board.panelLayout = boardPanelLayout(await read(source));
     }));
-    const singles = filesOf("分镜参考图").sort((a,b) => a.path.localeCompare(b.path, "zh", {numeric:true}));
+    const singles = filesOf("分镜参考图").filter(visiblePreview).filter(file => !/宫格|拼图|合看|对照/.test(file.name)).sort(newestFirst);
     const clips = ["视频片段", "视频素材"].flatMap(dir => under("制作成果/" + dir, /\.(mp4|mov|webm|m4v)$/i));
     const multi = masters.filter(p => /^GROUP-/i.test(pathSegments(p).at(-1))).length;
     const single = masters.filter(p => /^MOTION-/i.test(pathSegments(p).at(-1))).length;
@@ -561,9 +583,10 @@ function studioNext(row) {
     [f.masters.length, f.pending ? "独立审阅视频母稿" : "核对视频提示词，准备生成视频", "prompts/video", f.pending && masterReviewRequest(row)],
     [f.grouped, f.adopted ? "按已采用的分组编写视频提示词" : "审阅分组，采用后编写视频提示词", "prompts/video"],
     [docs["视频提示词.md"], "核对视频提示词索引与制作范围", "prompts/video"],
-    [f.boards.length || f.singles.length, "查看已有画面预览，进入视频分组", "board?preview=1"],
-    [row.has.settings && row.has.board, "预览故事板或单镜，也可直接进入视频分组", "board?preview=1"],
-    [row.has.style && row.has.board, f.styleAdopted ? "按已采用的风格整理人物、场景和道具" : "审阅全片视觉风格，再整理资产设定", f.styleAdopted ? "settings" : "style"],
+    [docs["制作计划.json"], "核对逐镜制作方式、资产与预览", "board?scene=all"],
+    [f.boards.length || f.singles.length, "核对画面预览，规划逐镜制作", "board?preview=1"],
+    [row.has.settings && row.has.board, "预览故事板或单镜，核对制作方式", "board?preview=1"],
+    [row.has.style && row.has.board, f.styleAdopted ? "按已采用的风格整理本片资产" : "审阅全片视觉风格，再整理资产设定", f.styleAdopted ? "settings" : "style"],
     [row.has.board, "审阅文字分镜，接续全片视觉风格", "board"],
     [docs["导演方案.md"], "审阅导演方案，准备文字分镜", docs["导演方案.md"]],
     [row.has.script, "审阅剧本，准备导演方案", "script"],
@@ -1005,6 +1028,7 @@ const S = {
   project: null,
   series: null,
   tree: null,
+  fileIndex: new Map(),
   status: null,
   libtv: null,
   libtvBusy: false,
@@ -1080,6 +1104,7 @@ async function loadProject(id) {
   S.series = { ...series, title: S.projects.find(item => item.id === S.project)?.display_title || series.title };
   S.tree = tree;
   S.files = flatten(tree.tree);
+  S.fileIndex = new Map(S.files.map(file => [file.path, file]));
   S.episodes = new Map();
   S.status = null;
   S.copied = new Set(local.get(`copied.${id}`, []));
@@ -1121,6 +1146,7 @@ async function refreshProject() {
   S.series = { ...series, title: S.projects.find(item => item.id === S.project)?.display_title || series.title };
   S.tree = tree;
   S.files = flatten(tree.tree);
+  S.fileIndex = new Map(S.files.map(file => [file.path, file]));
   S.episodes = new Map();
   return true;
 }
@@ -1260,7 +1286,7 @@ function studioStageStatus(row, episode) {
   const clips = row.flow.clips;
   const settings = stageFiles(row, "settings");
   const style = styleSources(row, episode);
-  const assets = settings.filter(file => /^设定集\/(人物|场景|道具)\/[^/]+\/资产设定\.json$/.test(file.path)).length;
+  const assets = settings.filter(file => /^设定集\/[^/]+\/[^/]+\/资产(?:设定|合同)\.json$/.test(file.path)).length;
   return {
     script: docs["导演方案.md"] ? "已有导演方案" : row.has.script ? "已有剧本" : docs["剧本构思.md"] ? "已有构思" : stageFiles(row, "script").length ? "有开发资料" : "",
     style: row.flow.styleAdopted ? "已采用" : style.plan ? "已有方案" : style.master ? "已有母提示词" : style.files.length ? "有样张资料" : "",
@@ -1739,6 +1765,9 @@ function scriptBlock(b, sceneId, index, selectedLine = null, mark = () => "") {
   }
 
 function viewScript(row, E, arg, q) {
+  if (!row.has.script && row.studioDocs?.["导演方案.md"]) {
+    return rawFallback(E, E.docs["导演方案.md"], "导演方案");
+  }
   if (!row.has.script && row.studioDocs?.["剧本构思.md"]) return rawFallback(E, row.studioDocs["剧本构思.md"], "剧本构思");
   if (!row.has.script) {
     if (row.studioDocs && stageFiles(row, "script").length) return '<div class="wrap" data-view="script"><div class="head"><h2>剧本开发资料</h2></div></div>';
@@ -1864,7 +1893,7 @@ function readBoardGroups(text, base, paths, clipPaths) {
 }
 
 function groupShots(range, shots) {
-  const normalize = n => String(n).trim().replace(/^第\s*|\s*镜$/g, "").replace(/^0+(?=\d)/, "");
+  const normalize = n => shotKey(n) || String(n).trim().replace(/^第\s*|\s*镜$/g, "").replace(/^0+(?=\d)/, "");
   const numbers = shots.map(shot => normalize(shot.n));
   const members = new Set();
   for (const token of range.split(/[、，,；;]/)) {
@@ -1931,9 +1960,11 @@ function boardGroupDrawer(row, E, groups, q, closeHref) {
 
 function studioPreview(row, E) {
   const f = row.flow, base = "#/" + encodeURIComponent(row.id);
-  const scenes = E.script?.scenes || [];
-  const covered = new Set(f.boards.map(file => pathSegments(file.path).at(-2)));
-  const next = scenes.find(scene => !covered.has(scene.id) && !covered.has(sceneShort(scene.id))) || scenes[0];
+  const shots = E.board?.shots || [];
+  const scenes = [...new Set(shots.map(s => s.scene).filter(Boolean))].map(id =>
+    E.script?.scenes.find(s => s.id === id) || {id, place:""});
+  const next = scenes.find(scene => !f.boards.some(file => shots.some(s =>
+    s.scene === scene.id && sceneMatches(file.path, s)))) || scenes[0];
   const label = next ? [sceneShort(next.id), next.place].filter(Boolean).join(" · ") : "";
   const firstShot = E.board?.shots?.[0];
   const section = (title, files) => files.length ? `<div class="section-t"><h3>${title}</h3><span class="n">${files.length} 张</span></div>
@@ -1944,7 +1975,7 @@ function studioPreview(row, E) {
     ${scenes.length > 1 ? askButton(`为《${S.series.title}》${row.id} 全部 ${scenes.length} 场按场生成草图故事板。`, false, "全片故事板") : ""}
     <a class="btn primary" href="${base}/prompts/video">进入视频分组与提示词</a></div>
     ${section("按场故事板", f.boards)}${section("单镜参考图", f.singles)}
-    ${!f.boards.length && !f.singles.length ? '<p class="muted">尚无预览图。可以跳过预览，直接按文字分镜规划视频分组。</p>' : ""}</div>`;
+    ${!f.boards.length && !f.singles.length ? '<p class="muted">尚无预览图。可以按文字分镜规划制作方式。</p>' : ""}</div>`;
 }
 
 function studioPromptPhases(row) {
@@ -1963,12 +1994,40 @@ function studioPromptPhases(row) {
     + (docs["配乐提示词.md"] ? phase("配乐提示词", "按音乐区间编写", [docs["配乐提示词.md"]], "") : "");
 }
 
+function shotKey(value) {
+  return /^(?:第\s*|镜头?\s*)?0*(\d+[a-z]?)\s*镜?$/i.exec(String(value).trim())?.[1].toUpperCase() || "";
+}
+
+function sceneMatches(path, shot) {
+  return pathSegments(path).slice(0,-1).some(dir => {
+    const id = dir.split("_")[0];
+    const code = /^SC?0*(\d+)$/i.exec(id);
+    return id === shot.scene || id === sceneShort(shot.scene) ||
+      (code && "SC" + code[1].padStart(2, "0") === shot.sceneKey);
+  });
+}
+
+function singleMatches(file, shot) {
+  const parts = file.path.split("/制作成果/分镜参考图/").pop().split("/");
+  const name = parts.pop().split(/[_.]/)[0];
+  if (parts.some(d => /^SC?\d+($|_)|^第.+[场段]($|_)/i.test(d)) && !sceneMatches(file.path, shot)) return false;
+  return [...parts, name].some(id => id === shot.id || (shotKey(id) && shotKey(id) === shotKey(shot.n)));
+}
+
 function boardPanelLayout(text) {
   const number = value => ({一:1, 二:2, 两:2, 三:3, 四:4, 五:5, 六:6, 七:7, 八:8, 九:9, 十:10})[value] || Number(value);
   const grid = /([一二两三四五六七八九十\d]+)\s*列\s*([一二两三四五六七八九十\d]+)\s*行/.exec(text);
   const across = grid || /(\d+)\s*[×xX]\s*(\d+)/.exec(text);
   const range = /第?\s*(\d+)\s*[-–—~～至]\s*(\d+)\s*格依次对应原镜\s*(\d+)\s*[-–—~～至]\s*(\d+)/.exec(text);
-  if (!across || !range) return null;
+  if (!across) return null;
+  if (!range) {
+    const cells = {};
+    const columns = number(across[1]), rows = number(across[2]);
+    for (const m of text.matchAll(/^[#*\s-]*第\s*(\d+)\s*格[ ·：:　]*镜\s*(\d+[a-z]?)/gim)) {
+      if (+m[1] > 0 && +m[1] <= columns * rows) cells[shotKey(m[2])] ??= Number(m[1])-1;
+    }
+    return Object.keys(cells).length ? {columns, rows, cells} : null;
+  }
   const columns = number(across[1]), rows = number(across[2]);
   const [firstCell, lastCell, firstShot, lastShot] = range.slice(1).map(Number);
   if (!(columns > 0 && rows > 0 && firstCell > 0 && lastCell <= columns * rows && firstShot <= lastShot && lastShot - firstShot === lastCell - firstCell)) return null;
@@ -1976,30 +2035,39 @@ function boardPanelLayout(text) {
 }
 
 function studioShotImage(row, C, shot) {
-  const number = String(shot.n).replace(/^第\s*|\s*镜$/g, "").trim();
-  const matchesShot = value => [shot.id, number, "第" + number + "镜"].includes(value) ||
-    /^\d+$/.test(number) && /^(?:第|镜头?)?0*\d+镜?$/.test(value) && Number(value.match(/\d+/)[0]) === Number(number);
-  const singles = row.flow.singles.filter(file => {
-    const dirs = file.path.split("/制作成果/分镜参考图/").pop().split("/");
-    const scene = C.scenes.find(sc => dirs.includes(sc.id));
-    if (scene && scene.id !== shot.scene) return false;
-    return dirs.slice(0,-1).some(matchesShot) || matchesShot(dirs.at(-1).split(/[_.]/)[0]);
-  });
-  const direct = singles.at(-1)?.path || C.frame(shot);
-  if (direct) return `<img src="${esc(mediaUrl(direct))}" alt="第 ${esc(number)} 镜参考图" loading="lazy">`;
-  const board = /^\d+$/.test(number) && row.flow.boards.filter(file => {
-    const layout = file.panelLayout;
-    const folder = pathSegments(file.path).at(-2);
-    return layout && [shot.scene,sceneShort(shot.scene)].some(id => id && (folder === id || folder.startsWith(id + "_"))) &&
-      +number >= layout.firstShot && +number <= layout.lastShot;
-  }).at(-1);
-  if (!board) return '<span class="shot-empty">暂无分镜图</span>';
-  const {columns, rows, firstShot, firstCell} = board.panelLayout;
-  const cell = firstCell - 1 + Number(number) - firstShot;
+  const number = shotKey(shot.n);
+  const chosen = shot.production;
+  const singles = row.flow.singles.filter(file => singleMatches(file, shot));
+  const pinned = chosen?.reference;
+  const direct = singles[0]?.path || (pinned && S.fileIndex.has(pinned) ? pinned : null) || C.frame(shot);
+  if (direct) {
+    const hint = pinned === direct ? "制作计划用图" : pinned ? "最新预览 · 制作用图另见镜头详情" : "最新预览";
+    return `<img src="${esc(mediaUrl(direct))}" alt="第 ${esc(number)} 镜参考图" title="${esc(hint)} · ${esc(direct)}" loading="lazy">`;
+  }
+  let panel = chosen?.panel;
+  const pages = row.flow.boards.filter(file => sceneMatches(file.path, shot));
+  {
+    const matches = [];
+    for (const file of pages) {
+      const layout = file.panelLayout;
+      if (!layout) continue;
+      const index = layout.cells ? layout.cells[number] :
+        /^\d+$/.test(number) && +number >= layout.firstShot && +number <= layout.lastShot
+          ? layout.firstCell - 1 + Number(number) - layout.firstShot : undefined;
+      if (index != null) matches.push({...layout, index, path:file.path});
+    }
+    // A manual cell mapping wins for its page. Newer mapped pages can be previewed.
+    if (panel && !S.fileIndex.has(panel.path)) panel = null;
+    if (matches.length && (!panel || newestFirst(S.fileIndex.get(matches[0].path), S.fileIndex.get(panel.path)) < 0)) {
+      panel = matches[0];
+    }
+  }
+  if (!panel) return `<span class="shot-empty">${pages.length ? "故事板未匹配格序" : "暂无分镜图"}</span>`;
+  const {columns, rows, index:cell} = panel;
   // Crop the printed margins inside the documented cell; keep the image's natural proportions.
   const x = (cell % columns + .025) / columns, y = (Math.floor(cell / columns) + .10) / rows;
   const w = .95 / columns, h = .80 / rows;
-  return `<span class="sheet-window"><img src="${esc(mediaUrl(board.path))}" alt="第 ${esc(number)} 镜故事板草图" loading="lazy" data-panel-width="${w}" data-panel-height="${h}" data-css="width:${100/w}%;left:${-100*x/w}%;top:${-100*y/h}%"></span>`;
+  return `<span class="sheet-window"><img src="${esc(mediaUrl(panel.path))}" alt="第 ${esc(number)} 镜故事板草图" loading="lazy" data-panel-width="${w}" data-panel-height="${h}" data-css="width:${100/w}%;left:${-100*x/w}%;top:${-100*y/h}%"></span>`;
 }
 
 function sizeBoardPanels(root) {
@@ -2084,11 +2152,12 @@ function studioShotRows(markdown) {
   const rows = [];
   let inTable = false;
   for (const line of markdown.split(/\r?\n/)) {
-    if (!line.trim().startsWith("|")) { inTable = false; continue; }
+    if (!line.includes("|")) { inTable = false; continue; }
     const cells = line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(cell => cell.trim().replaceAll("\\|", "|"));
     if (cells.map(cell => cell.replaceAll("／", "/")).join("|") === studioShotColumns.join("|")) {
       inTable = true;
     } else if (inTable && cells.length === 5 && !/^[:\s|-]+$/.test(line)) {
+      cells[0] = cells[0].replace(/<br\s*\/?>/gi, " · ");
       rows.push(cells);
     }
   }
@@ -2097,7 +2166,10 @@ function studioShotRows(markdown) {
 
 const studioShotColumns = ["时间", "景别/机位", "摄影机", "画面与动作", "台词/声音"];
 
-function studioShotValues(row, shot) {
+function studioShotValues(row, shot, columns = studioShotColumns) {
+  if (shot.previewColumns && columns !== studioShotColumns) {
+    return shot.previewCells.map(cell => cell.replace(/<br\s*\/?>/gi, " · ").replaceAll("**", ""));
+  }
   const sequence = /^shot-(\d+)$/.exec(shot.id);
   const source = sequence && row.flow.shotRows[Number(sequence[1]) - 1];
   const fields = [shot.framing, shot.move, shot.action, shot.sound];
@@ -2107,16 +2179,19 @@ function studioShotValues(row, shot) {
 
 function studioShotViews(row, C, shots, selected, groups, groupLink) {
   if (S.layout === "list") {
+    const columns = shots[0]?.previewColumns && shots.every(s => s.previewColumns?.join("|") === shots[0].previewColumns.join("|"))
+      ? shots[0].previewColumns : studioShotColumns;
     const rows = shots.map(shot => {
-      const [time, ...fields] = studioShotValues(row, shot);
+      const [time, ...fields] = studioShotValues(row, shot, columns);
       return `<tr data-shot="${esc(shot.id)}" class="${shot.id === selected ? "sel" : ""}"><td><div class="mini shot-landscape">${studioShotImage(row,C,shot)}</div></td><td><a href="${esc(shotHref(shot.id))}" aria-label="查看第 ${esc(shot.n)} 镜">${esc(time)}</a> ${shotImageAction(row,shot)}</td>${fields.map(value => `<td>${esc(value)}</td>`).join("")}</tr>`;
     });
-    return `<div class="card table-card"><table class="shot-table"><thead><tr><th>分镜图</th>${studioShotColumns.map(name => `<th>${name}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+    return `<div class="card table-card"><table class="shot-table"><thead><tr><th>分镜图</th>${columns.map(name => `<th>${name}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   }
   const cards = shots.map(shot => {
     const related = groups.filter(group => group.shots.includes(shot));
     return `<article class="card shot studio-shot ${shot.id === selected ? "sel" : ""}" data-shot="${esc(shot.id)}" id="c-${esc(shot.id)}">
       <div class="thumb shot-landscape">${studioShotImage(row,C,shot)}</div><div><div class="hd"><a href="${esc(shotHref(shot.id))}">第 ${esc(shot.n)} 镜</a>${shotImageAction(row,shot)}<small>${num(shot.sec)} 秒</small></div>
+      ${shot.production?.methods.length ? `<p class="muted small">${esc(shot.production.methods.join(" · "))}</p>` : ""}
       <p>${esc(shot.framing)}</p><p class="clamp2">${esc(shot.action)}</p>${related.length ? `<div class="pills">${related.map(groupLink).join("")}</div>` : ""}</div></article>`;
   });
   return `<div class="shots">${cards.join("")}</div>`;
@@ -2125,13 +2200,22 @@ function studioShotViews(row, C, shots, selected, groups, groupLink) {
 function studioShotDrawer(row, C, shots, selected, groups, groupLink, closeHref) {
   const index = shots.findIndex(shot => shot.id === selected);
   if (index < 0) return "";
-  const shot = shots[index], values = studioShotValues(row, shot);
+  const shot = shots[index], columns = shot.previewColumns || studioShotColumns;
+  const values = studioShotValues(row, shot, columns);
   const related = groups.filter(group => group.shots.includes(shot));
+  const linkedAssets = (shot.production?.assets || []).map(path => {
+    const item = C.E.settings?.items.find(asset => asset.source === path);
+    if (!item) return `<span class="muted">${esc(path)}（未找到）</span>`;
+    return `<a class="pill" href="#/${esc(row.id)}/settings/${encodeURIComponent(settingKey(item.cat, item.name))}">${esc(item.name)}</a>`;
+  });
   const navLink = (neighbor, label) => neighbor ? `<a class="btn sm" href="${esc(shotHref(neighbor.id))}">${label}</a>` : "";
   return `<dialog class="asset-drawer board-drawer studio-shot-detail" aria-label="第 ${esc(shot.n)} 镜详情">
     <header><h3>${esc(sceneShort(shot.scene))} · 第 ${esc(shot.n)} 镜</h3><nav aria-label="切换分镜">${shotImageAction(row,shot)}${navLink(shots[index-1],"上一镜")}${navLink(shots[index+1],"下一镜")}<a class="icon-btn" href="${closeHref}" data-return autofocus aria-label="关闭分镜详情">${icon("close")}</a></nav></header>
     <div class="asset-drawer-content"><div class="thumb shot-landscape">${studioShotImage(row,C,shot)}</div>
-    <dl>${studioShotColumns.map((name,i) => `<dt>${name}</dt><dd>${esc(values[i] || "—")}</dd>`).join("")}</dl>
+    <dl>${columns.map((name,i) => `<dt>${name}</dt><dd>${esc(values[i] || "—")}</dd>`).join("")}</dl>
+    ${[shot.production?.reference, shot.production?.panel?.path].filter(Boolean).map(path => `<p class="small">制作计划用图 · <a href="#/file?${esc(query({path}))}">${esc(fileLabel(path))}</a></p>`).join("")}
+    ${shot.production?.methods.length ? `<section><h4>制作方式</h4><p>${esc(shot.production.methods.join(" · "))}</p></section>` : ""}
+    ${linkedAssets.length ? `<section><h4>使用资产</h4><div class="pills">${linkedAssets.join("")}</div></section>` : ""}
     ${related.length ? `<section><h4>关联视频提示词</h4><div class="pills">${related.map(groupLink).join("")}</div></section>` : ""}</div></dialog>`;
 }
 
@@ -2166,8 +2250,10 @@ function viewBoard(row, E, arg, q) {
   const sceneGroups = groups.filter(group => group.shots.some(keep));
   const title = sceneFilter ? [sceneShort(sceneFilter), placeOf(C, sceneFilter)].filter(Boolean).join(" · ") : "全部场次";
   const inScene = file => !sceneFilter || pathSegments(file.path).slice(0,-1).some(part => part === sceneFilter || part === sceneShort(sceneFilter) || part.startsWith(sceneFilter + "_"));
-  const images = studio ? row.flow.boards.filter(inScene) : [];
-  const singles = studio ? row.flow.singles.filter(inScene) : [];
+  const scopedShots = C.shots.filter(s => s.scene === sceneFilter);
+  const images = studio ? row.flow.boards.filter(file => inScene(file) || scopedShots.some(s =>
+    sceneMatches(file.path, s) || s.production?.panel?.path === file.path)) : [];
+  const singles = studio ? row.flow.singles.filter(file => !sceneFilter || scopedShots.some(s => singleMatches(file,s) || s.production?.reference === file.path)) : [];
   const imageLinks = files => `<div class="board-thumbs">${files.map(file => `<button class="board-preview" type="button" aria-label="放大查看 ${esc(fileLabel(file.path))}"><img src="${esc(mediaUrl(file.path))}" alt="${esc(fileLabel(file.path))}" loading="lazy"></button>`).join("")}</div>`;
   const note = sceneFilter ? `场次 ${sceneShort(sceneFilter)}` : entityFilter ? `出现「${parsedEntity.cat ? `${parsedEntity.cat} · ${parsedEntity.name}` : parsedEntity.name}」` : "";
   const scoped = studio && Boolean(sceneFilter);
@@ -2201,8 +2287,10 @@ function viewBoard(row, E, arg, q) {
   const rows = !studio && list.map((shot) => `<tr data-shot="${esc(shot.id)}" class="${arg === shot.id ? "sel" : ""}"><td><div class="mini">${C.frame(shot) ? `<img src="${esc(mediaUrl(C.frame(shot)))}" alt="">` : placeholderSVG(shot)}</div></td><td class="mono">${esc(shot.n)}</td><td><b>${esc(shot.title)}</b></td><td class="mono">${esc(num(shot.sec))}s</td><td>${esc(shot.scale || "—")}</td><td class="hide-m">${esc(shot.moveKind)}</td><td class="hide-m"><div class="clamp2">${esc(shot.start)} → ${esc(shot.end)}</div></td><td class="hide-m">${soundFlags(C, shot)}</td></tr>`).join("");
   const content = list.length ? (studio ? studioShotViews(row, C, list, arg, groups, groupLink) : S.layout === "cards" ? `<div class="shots">${cards}</div>` : `<div class="card table-card"><table class="shot-table"><thead><tr><th></th><th>#</th><th>标题</th><th>时长</th><th>景别</th><th class="hide-m">运镜</th><th class="hide-m">起点 → 终点</th><th class="hide-m">声音</th></tr></thead><tbody>${rows}</tbody></table></div>`) : '<div class="empty"><p>没有符合筛选的镜头。</p></div>';
   return `<div class="wrap" data-view="board">
-  <div class="head"><div><h2>分镜</h2><div class="sub">${C.shots.length} 镜 · ${num(C.total)} 秒${C.scenes.length ? ` · ${C.scenes.length} 场` : ""}</div></div>
+  <div class="head"><div><h2>分镜</h2><div class="sub">${C.shots.length} 镜 · ${num(C.total)} 秒${scenes.length ? ` · ${scenes.length} 场` : ""}</div></div>
     <div class="actions"><div class="seg" role="group" aria-label="布局"><button type="button" data-layout="cards" aria-pressed="${S.layout === "cards"}">${icon("grid")} 卡片</button><button type="button" data-layout="list" aria-pressed="${S.layout === "list"}">${icon("list")} 列表</button></div>
+    ${studio && E.docs["制作计划.json"] ? `<a class="btn" href="#/file?${esc(query({path:E.docs["制作计划.json"]}))}">制作计划</a>` : ""}
+    ${studio && !E.docs["制作计划.json"] ? askButton(`请为《${S.series.title}》${row.id} 的${title}逐镜规划实际制作方式、所用资产与预览，按工作室规范保存制作计划。只规划，不提交生成。`, false, "规划制作") : ""}
     ${studio ? `<a class="btn" href="${boardHref({group:"library"})}">全片提示词</a>` : ""}${editButton(E.docs["分镜.md"])}</div></div>
   ${problemNotices(E)}
   ${E.board.note ? `<p class="muted small" id="boardNote">${esc(E.board.note)}</p>` : ""}
@@ -2282,8 +2370,6 @@ function renderInspector(row, E, id) {
 
 /* ================================================================ settings */
 
-const SETTING_CATEGORIES = new Set(["人物", "造型", "地点", "道具"]);
-
 function settingKey(cat, name) {
   return cat ? `${cat}·${name}` : String(name ?? "");
 }
@@ -2293,7 +2379,7 @@ function parseSettingKey(raw) {
   const sep = raw.indexOf("·");
   if (sep > 0) {
     const cat = raw.slice(0, sep);
-    if (SETTING_CATEGORIES.has(cat)) return { cat, name: raw.slice(sep + 1) };
+    return { cat, name: raw.slice(sep + 1) };
   }
   return { cat: null, name: raw };
 }
@@ -2302,9 +2388,11 @@ function presence(C, item) {
   // Project-wide shot numbers are ambiguous across episodes. Use this episode's
   // explicit storyboard references unless the record identifies the episode.
   const localRange = plannedEpisodes(S.series) <= 1 || item.record?.episode === C.E.id;
-  const ranges = localRange ? usageRanges(item.record?.shot_usage) : [];
+  const usage = item.record?.shot_usage;
+  const ranges = localRange ? usageRanges(usage) : [];
+  const exact = localRange ? String(usage || "").split(/[、，,；;]/).map(shotKey).filter(Boolean) : [];
   return C.shots
-    .filter(shot => ranges.some(([start, end]) => {
+    .filter(shot => (item.source && shot.production?.assets.includes(item.source)) || exact.includes(shotKey(shot.n)) || ranges.some(([start, end]) => {
       const n = /^第?\s*(\d+)\s*镜?$/.exec(shot.n)?.[1];
       return n != null && Number(n) >= start && Number(n) <= end;
     }) || shot.basis.some(entry => entry.cat === item.cat && entry.name === item.name))
@@ -2380,7 +2468,7 @@ function showStyleNotes(host, markdown, path, samples, paths) {
         const link = element("a", "", label);
         link.href = "#/file?" + query({path:resolved});
         fragment.append(link);
-        if (styleImage.test(resolved)) samples.set(resolved, label);
+        if (styleImage.test(resolved) && !processFolder.test(resolved) && !processImage.test(resolved)) samples.set(resolved, label);
       } else fragment.append(label);
       offset = match.index + match[0].length;
     }
@@ -2402,37 +2490,9 @@ function showStyleNotes(host, markdown, path, samples, paths) {
   host.replaceChildren(doc);
 }
 
-function styleSampleVersion(path) {
-  const stem = path.replace(/\.[^./]+$/, "");
-  const slash = stem.lastIndexOf("/") + 1;
-  const name = stem.slice(slash);
-  const version = /(?:^|[_. ·-]+)(?:v(\d+(?:\.\d+)*)|第\s*(\d+)\s*版)(?=$|[_ ·-])/i.exec(name);
-  const base = version ? name.slice(0, version.index) + name.slice(version.index + version[0].length) : name;
-  return {key:stem.slice(0, slash) + base, number:version?.[1] || version?.[2] || ""};
-}
-
-function latestStyleSamples(samples, files) {
-  const latest = new Map();
-  for (const path of samples.keys()) {
-    const {key} = styleSampleVersion(path);
-    if (!latest.has(key)) latest.set(key, null);
-  }
-  for (const path of files) {
-    if (!styleImage.test(path)) continue;
-    const {key, number} = styleSampleVersion(path);
-    if (!latest.has(key)) continue;
-    const current = latest.get(key);
-    const order = current ? number.localeCompare(current.number, "en", {numeric:true}) : 1;
-    if (order > 0 || (order === 0 && samples.has(path) && !samples.has(current.path))) {
-      latest.set(key, {path, number});
-    }
-  }
-  return [...latest.values()].filter(Boolean).map(({path}) => [path, samples.get(path) || fileLabel(path)]);
-}
-
-function styleSamples(samples, files) {
+function styleSamples(samples, files = S.fileIndex) {
   const gallery = element("div", "style-gallery");
-  for (const [path, caption] of latestStyleSamples(samples, files)) {
+  for (const [path, caption] of samples) {
     const item = element("div", "card style-example");
     const link = element("a");
     link.href = "#/file?" + query({path});
@@ -2473,14 +2533,16 @@ function viewStyle(row, E) {
 async function fillStylePage(page, row, E, sequence) {
   const {files, plan, master} = styleSources(row, E);
   const paths = new Set(S.files.map(file => file.path));
-  const samples = new Map();
-  for (const file of files.filter(f => f.type === "media" && styleImage.test(f.path))) {
+  const candidates = new Map();
+  for (const file of files.filter(f => f.type === "media" && styleImage.test(f.path) && previewable(f) &&
+    !/\/(资产|参考)\//.test(f.path) && !/底图\.[a-z]+$/i.test(f.name)).sort(newestFirst)) {
     const name = file.name.replace(/\.[^.]+$/, "").replace(/[_ -]v(\d+)$/i, (_, n) => ` · 第 ${Number(n)} 版`);
-    samples.set(file.path, name.replaceAll("_", " "));
+    candidates.set(file.path, name.replaceAll("_", " "));
   }
   const read = path => path ? api(`/api/file?${query({project:S.project, path})}`).then(data => data.content) : "";
   const [planResult, masterResult] = await Promise.allSettled([read(plan), read(master)]);
   if (sequence !== S.renderSequence) return;
+  const samples = new Map();
   const {notes, prompt} = splitStylePlan(planResult.value || "");
   let source = prompt;
   if (!source.trim() && masterResult.value) {
@@ -2503,7 +2565,23 @@ async function fillStylePage(page, row, E, sequence) {
     if (notes.trim()) showStyleNotes(host, notes, plan, samples, paths);
     else host.textContent = "风格说明读取失败";
   }
-  page.querySelector(".style-samples-host").replaceChildren(samples.size ? styleSamples(samples, paths) : element("p", "muted", "暂无风格参考图"));
+  const host = page.querySelector(".style-samples-host");
+  host.replaceChildren();
+  const newest = previewVersion(candidates.keys().next().value || "");
+  const latest = new Map([...candidates].filter(([path], i) => newest ? previewVersion(path) === newest : i === 0));
+  if (latest.size) {
+    host.append(element("h4", "small", newest ? "最新样张 · v" + newest : "最新样张"), styleSamples(latest));
+    for (const path of latest.keys()) { samples.delete(path); candidates.delete(path); }
+  }
+  if (samples.size) host.append(element("h4", "small", "方案引用"), styleSamples(samples));
+  for (const path of samples.keys()) candidates.delete(path);
+  if (candidates.size) {
+    const more = element("details", "style-history");
+    more.open = !samples.size && !latest.size;
+    more.append(element("summary", "", `其他样张与历史方案 · ${candidates.size} 张`), styleSamples(candidates));
+    host.append(more);
+  }
+  if (!host.childElementCount) host.append(element("p", "muted", "暂无风格参考图"));
 }
 
 // Studio settings are read-only project files. Read the records for the asset
@@ -2529,14 +2607,26 @@ function usageRanges(value) {
   });
 }
 
-function assetMedia(item, E) {
+function assetMedia(item) {
   const folder = item.source.slice(0, item.source.lastIndexOf("/") + 1);
-  const belongs = path => path.startsWith(folder) && !path.slice(folder.length).includes("/");
-  const images = S.files.filter(f => belongs(f.path) && f.type === "media" && /\.(png|jpe?g|webp|avif|gif)$/i.test(f.path)).map(f => f.path);
-  return {
-    images: [...new Set([...(item.references || []).filter(p => /\.(png|jpe?g|webp|avif|gif)$/i.test(p)), ...images])],
-    prompts: (E.imagePromptFiles || []).filter(belongs),
+  const belongs = path => {
+    if (!path.startsWith(folder)) return false;
+    const parts = path.slice(folder.length).split("/");
+    return parts.length === 1 || (parts.length === 2 && /^v\d+(?:\.\d+)*(?:$|[_ -])/i.test(parts[0]));
   };
+  const linked = new Set([...(item.references || []), ...(item.selection?.reference_images || [])]);
+  const candidates = S.files.filter(file => belongs(file.path) || linked.has(file.path)).sort(newestFirst);
+  const images = candidates.filter(f => f.type === "media" && styleImage.test(f.path) && (linked.has(f.path) || previewable(f)));
+  const prompts = candidates.filter(f => belongs(f.path) && /(?:提示词|原词|prompt).*\.(?:txt|md)$/i.test(f.name));
+  return {images: images.map(f => f.path), prompts: prompts.map(f => f.path)};
+}
+
+function assetPreviewLabel(item, path) {
+  if (!path) return [item.record?.version, item.adopted ? "已采用" : "未登记采用"].filter(Boolean).join(" · ");
+  const version = previewVersion(path);
+  const preview = version ? "最新 v" + version : "最新预览";
+  if (item.selection?.reference_images?.includes(path)) return preview + " · 已采用";
+  return preview + (item.adopted ? " · 已采用 " + item.selection.version : " · 未登记采用");
 }
 
 // Keep each source sentence intact. Explicit section headings take precedence
@@ -2624,12 +2714,14 @@ function assetVersions(images, prompts) {
   for (const [kind, paths] of [["images", images], ["prompts", prompts]]) {
     for (const path of paths) {
       const stem = pathSegments(path).at(-1).replace(/\.[^.]+$/, "");
-      const name = kind === "prompts" ? stem.replace(/[_ .-](?:原词|生图提示词|提示词|prompt)$/i, "") : stem;
+      const group = kind === "prompts" ? stem.replace(/[_ .-](?:原词|生图提示词|提示词|prompt)$/i, "") : stem;
+      const parent = pathSegments(path).at(-2) || "";
+      const name = /^v\d+(?:\.\d+)*(?:$|[_ -])/i.test(parent) ? parent + "_" + group : group;
       if (!versions.has(name)) versions.set(name, {name, images: [], prompts: []});
       versions.get(name)[kind].push(path);
     }
   }
-  return [...versions.values()].sort((a, b) => b.name.localeCompare(a.name, "zh", {numeric:true}));
+  return [...versions.values()];
 }
 
 function assetVersionLabel(name, category) {
@@ -2638,9 +2730,9 @@ function assetVersionLabel(name, category) {
   if (/身份[版板]|身份参考图/.test(name)) type = "身份参考图";
   else if (/场景主图/.test(name)) type = "场景主图";
   else if (/侧面/.test(name)) type = "侧面参考图";
-  const version = name.match(/(?:^|[_. -])v(\d+(?:\.\d+)*)(?=$|[_ -])/i);
+  const version = previewVersion(name + ".png");
   if (!version) return type;
-  return `${type} · 第 ${version[1].split(".").map(Number).join(".")} 版`;
+  return `${type} · 第 ${version.split(".").map(Number).join(".")} 版`;
 }
 
 function assetAppearanceTable(C, asset, episodeId) {
@@ -2663,10 +2755,12 @@ function assetDetails(current, versionName, fileHref) {
   const versions = current.versions;
   const active = versions.find(v => v.name === versionName) || current.preferred;
   const name = esc(current.item.name);
-  const labels = versions.map(v => assetVersionLabel(v.name, current.item.cat));
+  const labels = versions.map(v => assetVersionLabel(v.name, current.item.cat) +
+    (v === current.preferred ? " · 最新" : "") +
+    (v.images.some(path => current.item.selection?.reference_images?.includes(path)) ? " · 已采用" : ""));
   const label = labels[versions.indexOf(active)];
   const images = active?.images.map((path, i) => {
-    const caption = `${name} · ${esc(label)}${active.images.length > 1 ? `（图 ${i + 1}）` : ""}`;
+    const caption = `${name} · ${esc(label)}${current.item.selection?.reference_images?.includes(path) ? " · 已采用" : ""}${active.images.length > 1 ? `（图 ${i + 1}）` : ""}`;
     return `<button class="asset-full-image" type="button" aria-label="放大预览 ${caption}"><img src="${esc(mediaUrl(path))}" alt="${caption}"><span>放大预览</span></button>`;
   }).join("");
   let history = label ? esc(label) : "";
@@ -2685,9 +2779,15 @@ function assetDetails(current, versionName, fileHref) {
     const identity = current.item.cat === "人物" && /身份版|身份板/.test(fileLabel(path));
     return `<section class="asset-source"><div data-raw="${esc(path)}" data-kind="${identity ? "identity-prompt" : "asset-prompt"}">读取原词…</div><a class="small" href="${fileHref(path)}">查看提示词原文件</a></section>`;
   }).join("");
-  return `${images || '<div class="asset-cover asset-placeholder">暂未生成</div>'}
+  const files = assetFiles(current.item).sort((a,b) => newestFirst(S.fileIndex.get(a) || {path:a}, S.fileIndex.get(b) || {path:b}));
+  const links = files.map(path => {
+    const file = S.files.find(f => f.path === path);
+    const selected = current.item.selection?.files?.includes(path) ? '<small>已采用</small>' : "";
+    return file ? selected + fileRow(file) : `<p class="notice">未找到 ${esc(path)}</p>`;
+  }).join("");
+  return `${images || ""}${links}
     ${history ? `<div class="asset-versions">${history}</div>` : ""}
-    ${sources || '<p class="muted">暂无生图提示词</p>'}`;
+    ${sources || ""}<a class="small" href="${fileHref(current.item.source)}">查看资产设定</a>`;
 }
 
 function previewAssetImage(trigger) {
@@ -2712,12 +2812,16 @@ function previewAssetImage(trigger) {
   dialog.showModal();
 }
 
+function assetFiles(item) {
+  return Array.isArray(item.record?.files) ? item.record.files.filter(path => typeof path === "string") : [];
+}
+
 function studioAssets(row, E, arg, q) {
   const C = context(E);
   const base = `#/${encodeURIComponent(row.id)}/settings`;
   const items = E.settings.items;
   const assets = items.map(item => {
-    const {images, prompts} = assetMedia(item, E);
+    const {images, prompts} = assetMedia(item);
     const versions = assetVersions(images, prompts);
     const preferred = versions.find(v => v.images.includes(images[0])) || versions[0];
     return {item, images, prompts, versions, preferred, seen: new Set(presence(C, item)), key: settingKey(item.cat, item.name)};
@@ -2740,11 +2844,12 @@ function studioAssets(row, E, arg, q) {
     const promptVersion = preferred?.prompts.length ? preferred : versions.find(v => v.prompts.length);
     const identity = item.cat === "人物" && (preferred?.prompts || []).find(path => /身份版|身份板/.test(fileLabel(path)));
     return `<article id="a-${esc(key)}" data-entry="${esc(item.name)}" class="card asset-record">
-      ${images.length ? `<a class="asset-cover" href="${href(key)}"><img src="${esc(mediaUrl(images[0]))}" alt="${esc(item.name)}参考图" loading="lazy"></a>` : '<div class="asset-cover asset-placeholder">暂未生成</div>'}
+      ${images.length ? `<a class="asset-cover" href="${href(key)}"><img src="${esc(mediaUrl(images[0]))}" alt="${esc(item.name)}参考图" loading="lazy"></a>` : `<a class="asset-cover asset-placeholder" href="${href(key)}">${assetFiles(item).length ? assetFiles(item).length + " 份素材" : "文字设定"}</a>`}
       <div class="asset-record-body"><a class="asset-title" href="${href(key)}">${esc(item.name)} ${icon("right")}</a>${assetAction(item)}
       ${identity ? `<p data-kind="identity-background" data-raw="${esc(identity)}"></p>` : ""}
+      <span class="muted small">${esc(assetPreviewLabel(item, images[0]))}</span>
       ${appearance(item, key, seen)}
-      ${prompts.length ? `<a class="asset-prompt-link" href="${href(key,{panel:"prompts",version:promptVersion.name})}">预览生图提示词 ${icon("right")}</a>` : '<span class="muted small">暂无生图提示词</span>'}</div></article>`;
+      ${prompts.length ? `<a class="asset-prompt-link" href="${href(key,{panel:"prompts",version:promptVersion.name})}">预览生图提示词 ${icon("right")}</a>` : ""}</div></article>`;
   };
   let drawer = "";
   if (current || q.has("files")) {
@@ -2758,13 +2863,13 @@ function studioAssets(row, E, arg, q) {
     drawer = `<dialog class="asset-drawer" aria-labelledby="asset-drawer-title"><header><h3 id="asset-drawer-title">${esc(title)}</h3>${current ? assetAction(current.item) : ""}<a class="icon-btn" autofocus data-return href="${esc(returnTarget(parseRoute(location.hash)))}" aria-label="关闭资产详情">${icon("close")}</a></header>${panels}</dialog>`;
   }
   return `<div class="wrap asset-library" data-view="settings"><div class="head"><div><h2>资产设定</h2><a class="btn sm" href="${base}?files=1">查看资产文件</a></div>${C.shots.length ? '<small class="asset-key"><i aria-hidden="true"></i>出场条每格一镜，亮格为出场，格宽按时长。</small>' : ""}</div>${problemNotices(E)}
-    <div class="workflow-actions"><a class="btn primary" href="#/${esc(row.id)}/board?preview=1">预览故事板或单镜</a><a class="btn" href="#/${esc(row.id)}/prompts/video">直接进入视频分组与提示词</a></div>
+    <div class="workflow-actions"><a class="btn primary" href="#/${esc(row.id)}/board?preview=1">预览故事板或单镜</a><a class="btn" href="#/${esc(row.id)}/prompts/video">视频生成分组与提示词</a></div>
     ${multi ? `<nav class="seg" aria-label="资产范围"><a href="${base}" ${!all ? 'aria-current="page"' : ""}>本集出场</a><a href="${base}?scope=series" ${all ? 'aria-current="page"' : ""}>全剧资产库</a></nav>` : ""}
     ${multi && !visible.length ? '<p class="empty">本集还没有关联出场资产。</p>' : ""}
-    ${["人物","地点","造型","道具"].map(cat => {
+    ${[...new Set(["人物","地点","造型","道具", ...visible.map(a => a.item.cat)])].map(cat => {
       const group = visible.filter(a => a.item.cat === cat);
       if (!group.length) return "";
-      return `<section class="asset-category"><div class="section-t"><h3>${cat === "地点" ? "场景" : cat}</h3><span class="n">${group.length}</span></div><div class="asset-collection">${group.map(card).join("")}</div></section>`;
+      return `<section class="asset-category"><div class="section-t"><h3>${cat === "地点" ? "场景" : esc(cat)}</h3><span class="n">${group.length}</span></div><div class="asset-collection">${group.map(card).join("")}</div></section>`;
     }).join("")}${drawer}</div>`;
 }
 
@@ -2903,7 +3008,7 @@ function viewPrompts(row, E, arg, q) {
   return `<div class="wrap" data-view="prompts">
     <div class="head"><div><h2>提示词</h2><div class="sub">${row.studioDocs ? "" : "整段复制，粘进你的生成工具；一条就是一次生成"}</div></div>
       <div class="actions"><div class="seg" role="tablist">${[["video", videoTabLabel], ["keyframe", `关键帧 ${sets.keyframe.length}`], ["image", `图片 ${sets.image.length + (E.imagePromptFiles?.length || 0)}`]].map(([key, label]) => `<a role="tab" href="${tabHref(key)}" ${tab === key ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</div>${editButton(docFor)}</div></div>
-    ${row.studioDocs ? stageReviewHTML(row, E, tab) : ""}
+    ${row.studioDocs ? previewLinks(E, "prompts") + stageReviewHTML(row, E, tab) : ""}
     ${row.studioDocs && tab === "video" ? studioPromptPhases(row) : fileLinks}
     ${problemNotices(E)}
     ${unreadable ? `<div data-raw="${esc(docFor)}"><div class="loading">正在读取原文…</div></div>` : hasItems ? `${copyable.length ? `<div class="card copybar"><b>逐条复制</b><span class="bar"><i data-css="width:${(done / copyable.length) * 100}%"></i></span><span class="muted" id="copyProgress">${done} / ${copyable.length}</span>
@@ -3051,6 +3156,20 @@ function reviewSubject(path) {
   return subjects.find(subject => name.includes(subject)) || "";
 }
 
+function previewLinks(E, stage) {
+  const docs = {script:["导演方案.md", "剧本.md", "剧本构思.md"], board:["分镜.md"], style:["视觉设定.md"],
+    prompts:["视频提示词.md", "图片提示词.md", "配乐提示词.md", "生成分组表.md"], film:["剪辑单.md"]};
+  const link = (path, title) => `<a href="#/file?${esc(query({path}))}">${esc(title)}</a>`;
+  return (docs[stage] || []).map(name => {
+    const preview = E.previews?.[name];
+    if (!preview) return "";
+    const label = name === "视觉设定.md" ? "视觉风格" : name.slice(0,-3);
+    return `<div class="preview-version"><strong>${esc(label)} · 最新预览</strong>
+      ${link(preview.path, fileLabel(preview.path))}
+      ${preview.base ? link(preview.base, "正式稿 " + preview.baseVersion) : "尚无正式稿"}</div>`;
+  }).join("");
+}
+
 function stageReviewHTML(row, E, section) {
   const subjects = reviewSubjects[section];
   if (!subjects) return "";
@@ -3076,7 +3195,7 @@ function stageReviewHTML(row, E, section) {
   if (!actions.length && !files.length) return "";
   const cards = files.map(file => `<article class="card review-report"><a href="#/file?${esc(query({path:file.path}))}">${esc(fileLabel(file.path))}</a>
     ${/\.md$/i.test(file.path) && !file.oversize ? `<div data-raw="${esc(file.path)}" data-kind="review-summary">正在读取审查结果…</div>` : ""}</article>`);
-  return `<details class="stage-review" ${files.length ? "open" : ""}><summary>阶段审查 <span class="muted small">${files.length ? files.length + " 份结果" : "暂无结果"}</span></summary>
+  return `<details class="stage-review"><summary>阶段审查 <span class="muted small">${files.length ? files.length + " 份结果" : "暂无结果"}</span></summary>
     <div class="workflow-actions">${actions.join("")}</div>${cards.join("")}</details>`;
 }
 
@@ -3159,6 +3278,9 @@ function studioFileGroups(files, folderOf) {
 
 // Show supporting files beside the native stage view. Only the current film and
 // shared project folders participate; copies in 输入 stay with the source material.
+const processFolder = /\/(工程|检查|调试|缓存|渲染缓存|渲染序列|模型|字组|底图|原尺寸|画面素材)\//;
+const processImage = /\/(?:f|frame[_-]?)\d{3,}\.[^.]+$/i;
+
 function stageFiles(row, stage) {
   return S.files.filter(file => {
     const [root] = pathSegments(file.path);
@@ -3168,7 +3290,8 @@ function stageFiles(row, stage) {
       && (masterStyleTitle.test(fileLabel(file.path)) || stylePlanTitle.test(fileLabel(file.path)))) return stage === "style";
     if (root === "项目开发") return stage === "script";
     if (root === "设定集") {
-      const style = file.path === "设定集/视觉风格.md" || file.path.startsWith("设定集/风格样张/");
+      const style = /^设定集\/视觉风格(?:_.*)?\.md$/.test(file.path) || /^设定集\/(?:视觉)?风格样张\//.test(file.path);
+      if (style && (processFolder.test(file.path) || processImage.test(file.path))) return false;
       return stage === (style ? "style" : "settings");
     }
     if (["审查", "创作者决策"].includes(root)) return stage === "review" && (!episodeName(file.path) || episodeName(file.path) === row.id);
@@ -3187,9 +3310,10 @@ function addStageFiles(view, row, stage, arg) {
   const route = parseRoute(location.hash);
   const production = stage === "film" && Boolean(view.querySelector('a[aria-current="page"][href$="phase=production"]'));
   const files = stageFiles(row, stage).filter(file => {
-    if (existing.has(file.path)) return false;
+    if (existing.has(file.path) || (stage === "script" && file.path === row.studioDocs?.["导演方案.md"] && !row.has.script)) return false;
     if (stage === "film" && !view.querySelector(".film-desk")) return production === ["视频片段", "视频素材"].some(dir => file.path.startsWith(row.base + "/制作成果/" + dir + "/"));
     if (stage === "board") {
+      if (processFolder.test(file.path) || processImage.test(file.path)) return false;
       const preview = file.path.startsWith(row.base + "/制作成果/");
       if (route.q.has("preview") !== preview) return false;
     }
@@ -3670,7 +3794,7 @@ async function render(restored = null) {
     const pane = view.querySelector(".wrap");
     if (pane && route.view !== "prompts") {
       const head = pane.querySelector(":scope > .head");
-      const review = stageReviewHTML(row, E, route.view);
+      const review = previewLinks(E, route.view) + stageReviewHTML(row, E, route.view);
       if (head) head.insertAdjacentHTML("afterend", review);
       else pane.insertAdjacentHTML("afterbegin", review);
     }
@@ -3981,16 +4105,38 @@ async function boot() {
   }
 }
 
-/** Documents are written in the conversation, not here: reread them when the creator comes back to this tab. */
-async function refreshOnReturn() {
-  if (!S.project || parseRoute(location.hash).page === "edit") return;
+let checkingRevision = false;
+function previewBusy() {
+  return document.hidden || S.edit?.dirty || S.libtvBusy || parseRoute(location.hash).page === "edit" ||
+    document.querySelector("dialog.asset-lightbox[open], #agentPanel[open], input:focus, textarea:focus, select:focus") ||
+    [...document.querySelectorAll("audio, video")].some(media => !media.paused && !media.ended);
+}
+
+async function refreshOnReturn(changesOnly = false) {
+  if (checkingRevision || !S.project || previewBusy()) return;
+  const project = S.project, hash = location.hash, sequence = S.projectSequence;
+  checkingRevision = true;
   try {
-    const refreshed = await refreshProject();
-    if (!refreshed) return;
-  } catch (_error) { return; }
-  if (parseRoute(location.hash).page === "edit") return;
-  rememberView();
-  render(S.navigation?.view);
+    if (changesOnly) {
+      if (!studioProject() || !S.tree?.revision) return;
+      const {revision} = await api(`/api/preview-revision?${query({project})}`);
+      if (project !== S.project || sequence !== S.projectSequence || hash !== location.hash ||
+          !revision || revision === S.tree?.revision || previewBusy()) return;
+    }
+    if (!await refreshProject() || hash !== location.hash || previewBusy()) return;
+    const expanded = [...document.querySelectorAll("#view details[open]")].map(d => d.querySelector("summary")?.textContent);
+    rememberView();
+    await render(S.navigation?.view);
+    if (hash === location.hash && project === S.project) {
+      for (const d of document.querySelectorAll("#view details")) {
+        if (expanded.includes(d.querySelector("summary")?.textContent)) d.open = true;
+      }
+    }
+  } catch (_error) {
+    // Keep the last readable view while files are being replaced. Retry on the next tick.
+  } finally {
+    checkingRevision = false;
+  }
 }
 
 function start() {
@@ -4003,6 +4149,7 @@ function start() {
     if (field.id === "projectSelect") selectProject(field.value);
   });
   addEventListener("hashchange", onHashChange);
+  setInterval(() => refreshOnReturn(true), 3000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshOnReturn(); });
   addEventListener("beforeunload", (event) => { if (S.edit?.dirty) { event.preventDefault(); event.returnValue = ""; } });
   if (typeof matchMedia === "function") matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (S.theme === "auto") renderTop(parseRoute(location.hash)); });

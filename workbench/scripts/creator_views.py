@@ -55,6 +55,16 @@ IMAGE_PROMPTS = "图片提示词.md"
 VIDEO_PROMPTS = "视频提示词.md"
 CUT_LIST = "剪辑单.md"
 CREATOR_DOCUMENTS = (SCREENPLAY, SETTINGS, STORYBOARD, IMAGE_PROMPTS, VIDEO_PROMPTS)
+STUDIO_EPISODE_DOCS = (*[name for name in CREATOR_DOCUMENTS if name != SETTINGS],
+                       CUT_LIST, "剧本构思.md", "导演方案.md", "生成分组表.md", "配乐提示词.md")
+ARCHIVED = re.compile(r"存档|归档|已弃用|废稿|备份|已淘汰|已否决")
+
+
+def studio_version_pattern(name: str):
+    """The dashboard and registration audit must recognize the same candidate names."""
+    return re.compile(rf"^{re.escape(name[:-3])}[ _.-]*v(\d{{1,8}}(?:\.\d{{1,8}})*)(?:[ _.-].*)?\.md$", re.I)
+
+
 # Where the edit stage writes the finished film, relative to the episode.
 FILM = "制作成果/成片/成片.mp4"
 
@@ -1129,33 +1139,75 @@ def metrics(script: Optional[dict[str, Any]], board: Optional[dict[str, Any]]) -
 STUDIO_SCENE_LABEL = r"第[一二三四五六七八九十百零〇两0-9]+场"
 
 
-def parse_studio_board(text: str) -> dict[str, Any]:
+def scene_key(label: str) -> str:
+    """Stable directory key without changing the creator's displayed scene title."""
+    match = re.fullmatch(r"(?:第(.+?)[场段]|SC?(\d+))", label, re.I)
+    if not match:
+        return label
+    token = match[1] or match[2]
+    if token.isdigit():
+        return "SC" + token.lstrip("0").zfill(2)
+    digits = "零一二三四五六七八九"
+    total = digit = 0
+    for char in token.replace("〇", "零").replace("两", "二"):
+        if char in digits:
+            digit = digit * 10 + digits.index(char)
+        elif char in "十百千":
+            total += (digit or 1) * {"十":10, "百":100, "千":1000}[char]
+            digit = 0
+        else:
+            return label
+    return f"SC{total + digit:02d}"
+
+
+def shot_key(value: str) -> str:
+    match = re.fullmatch(r"(?:第\s*|镜头?\s*)?0*(\d+[a-zA-Z]?)\s*镜?", value.strip())
+    return match[1].upper() if match else ""
+
+
+def parse_studio_board(text: str, *, strict: bool = False) -> dict[str, Any]:
     """Project the studio's five-column Markdown table onto the native shot cards."""
     shots = []
     in_table = False
     section = ""
     scene = ""
+    performance_table = False
+    seen = set()
     timestamp = r"(?:\d+:)?\d+(?:\.\d+)?"
     for line in text.splitlines():
         if line.startswith("## "):
             section = line[3:].strip()
-            label = re.match(STUDIO_SCENE_LABEL, section)
+            label = re.match(r"第[一二三四五六七八九十百千零〇两0-9]+[场段]|SC?\d+(?![a-zA-Z0-9])", section, re.I)
             scene = label[0] if label else ""
         source = re.search(r"分场依据/(S\d+)_", line)
         if source:
             scene = source.group(1)
-        if not line.strip().startswith("|"):
+        if "|" not in line:
             in_table = False
             continue
-        cells = [s.strip().replace(r"\|", "|") for s in re.split(r"(?<!\\)\|", line.strip()[1:].rstrip("|"))]
+        cells = [s.strip().replace(r"\|", "|") for s in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
         if [s.replace("／", "/") for s in cells] == ["时间", "景别/机位", "摄影机", "画面与动作", "台词/声音"]:
             in_table = True
+            performance_table = False
+            continue
+        # Discussion drafts may put narration first and use the last column for a transition.
+        if (not strict and len(cells) == 5 and cells[0] in ("镜号与时间", "镜号/时间", "时间")
+                and cells[1] in ("客户旁白", "旁白", "台词/声音") and cells[2] in ("景别与机位", "景别/机位")
+                and cells[3] in ("表演与图文", "画面与动作") and cells[4] in ("接到下一镜", "转场", "衔接")):
+            in_table = True
+            performance_table = cells
             continue
         if not in_table or re.fullmatch(r"[:\s|-]+", line):
             continue
         if len(cells) != 5:
             raise ValueError("五列分镜含合并或缺失的单元格，按原文阅读。")
-        timing, framing, move, action, sound = cells
+        if performance_table:
+            timing, sound, framing, action, transition = cells
+            timing = re.sub(r"^\*\*(镜\d+[A-Za-z]?)[^*]*\*\*", r"\1", timing)
+            move = ""
+        else:
+            timing, framing, move, action, sound = cells
+        timing = re.sub(r"<br\s*/?>", " ", timing, flags=re.I)
         intervals = list(re.finditer(rf"({timestamp})\s*(?:秒|s)?\s*[-—–~～至]\s*({timestamp})", timing))
         interval = intervals[-1] if intervals else None
         if not interval:
@@ -1164,12 +1216,25 @@ def parse_studio_board(text: str) -> dict[str, Any]:
             parts = value.split(":")
             return float(parts[-1]) + (60 * float(parts[0]) if len(parts) == 2 else 0)
         duration = seconds(interval[2]) - seconds(interval[1])
-        if duration < 0:
+        if not 0 <= duration < float("inf"):
             raise ValueError("分镜时间区间需要核对，按原文阅读。")
-        n = timing[:interval.start()].strip(" ·｜|：:") or str(len(shots) + 1)
+        prefix = timing[:interval.start()].strip(" ·｜|：:　")
+        key = shot_key(prefix)
+        if strict:
+            if not scene:
+                raise ValueError(f"第 {len(shots)+1} 行未识别场次，请在表前写「## 第一场」「## 第一段」或「## SC01」")
+            if not key or key == "0":
+                raise ValueError(f"无法识别镜号「{prefix}」，时间格示例「镜01 · 0.0–4.5秒」")
+            if key in seen:
+                raise ValueError(f"本片镜号重复：{prefix}")
+            if round(duration, 3) <= 0:
+                raise ValueError(f"{prefix} 的结束时间须晚于开始时间")
+        seen.add(key)
+        n = key.zfill(2) if key and key.isdigit() else key or prefix or str(len(shots) + 1)
         scale = shot_scale(framing)
         shots.append({
-            "id": f"shot-{len(shots) + 1}", "n": n, "title": section or n, "scene": scene,
+            **({"previewColumns": performance_table, "previewCells": cells} if performance_table else {}),
+            "id": f"shot-{len(shots) + 1}", "n": n, "title": section or n, "scene": scene, "sceneKey": scene_key(scene),
             "sec": round(duration, 3), "secDeclared": True, "framing": framing, "scale": scale,
             "close": scale in CLOSE_SCALES, "move": move, "moveKind": move, "action": action,
             "sound": sound, "start": "", "end": "", "purpose": "", "screenText": "",
@@ -1177,8 +1242,85 @@ def parse_studio_board(text: str) -> dict[str, Any]:
             "keyframe": "", "closing_keyframe": "",
         })
     if not shots:
+        if strict:
+            raise ValueError("工作台未识别到五列分镜")
         return parse_storyboard(text)
     return {"shots": shots, "blocking": [], "note": ""}
+
+
+def production_links(plan: dict, board: dict, base: str) -> dict:
+    """Validate the selected subset of shots. File existence is checked by the caller."""
+    if not isinstance(plan, dict) or not isinstance(plan.get("shots", []), list) or not isinstance(plan.get("boards", []), list):
+        raise ValueError("制作计划须为对象，shots 与 boards 须为数组")
+    known = {shot_key(str(s["n"])): s for s in board["shots"]}
+    if "" in known or len(known) != len(board["shots"]):
+        raise ValueError("请先核对分镜中的镜号和重复项")
+
+    def key(value):
+        n = shot_key(str(value))
+        if n not in known:
+            raise ValueError(f"制作计划中的镜号不在本片分镜中：{value}")
+        return n
+
+
+    def image(path, folder):
+        prefix = f"{base}/制作成果/{folder}/"
+        if (not isinstance(path, str) or not path.startswith(prefix)
+                or any(not part or part.startswith(".") for part in path.split("/"))
+                or not re.search(r"\.(png|jpe?g|webp|gif)$", path, re.I)):
+            raise ValueError(f"请指定 {prefix} 下的图片")
+        return path
+
+    links = {}
+    for item in plan.get("shots", []):
+        if not isinstance(item, dict):
+            raise ValueError("shots 每项须为对象")
+        n = key(item.get("shot"))
+        if n in links:
+            raise ValueError(f"重复的制作计划镜号：{n}")
+        methods = item.get("methods", [])
+        assets = item.get("assets", [])
+        if (not isinstance(methods, list) or (not methods and "reference" not in item)
+                or not all(isinstance(m, str) and m.strip() for m in methods)):
+            raise ValueError(f"镜{n} 须填写制作方式 methods")
+        if not isinstance(assets, list) or not all(isinstance(a, str) and re.fullmatch(r"设定集/[^/]+/[^/]+/资产设定\.json", a) for a in assets):
+            raise ValueError(f"镜{n} 的 assets 须列出资产合同路径")
+        links[n] = {"methods": methods, "assets": assets}
+        if "reference" in item:
+            ref = image(item["reference"], "分镜参考图")
+            folder = ref.split("/分镜参考图/", 1)[1].split("/")[0]
+            if shot_key(folder) and shot_key(folder) != n:
+                raise ValueError(f"镜{n} 与参考图目录 {folder} 不符")
+            links[n]["reference"] = ref
+    pages = set()
+    for page in plan.get("boards", []):
+        if not isinstance(page, dict):
+            raise ValueError("boards 每项须为对象")
+        path = image(page.get("path"), "故事板")
+        if path in pages:
+            raise ValueError(f"重复的故事板页面：{path}")
+        pages.add(path)
+        cols, rows, cells = page.get("columns"), page.get("rows"), page.get("cells")
+        if (any(type(v) is not int or v < 1 for v in (cols, rows)) or
+                not isinstance(cells, list) or len(cells) != cols * rows or not any(cells)):
+            raise ValueError(f"{path} 的格序须与行列数一致，空格用 null")
+        scene_ids = {known[key(c)].get("sceneKey") for c in cells if c is not None}
+        if len(scene_ids) > 1:
+            raise ValueError(f"故事板页面跨场：{path}")
+        folder = path.split("/故事板/", 1)[1].split("/")[0].split("_")[0]
+        if re.fullmatch(r"SC?\d+|第.+[场段]", folder, re.I) and scene_key(folder) not in scene_ids:
+            raise ValueError(f"故事板目录与原镜场次不符：{path}")
+        for i, cell in enumerate(cells):
+            if cell is None:
+                continue
+            n = key(cell)
+            link = links.setdefault(n, {"methods": [], "assets": []})
+            if "panel" in link and link["panel"]["path"] != path:
+                raise ValueError(f"镜{n} 指定了多张当前故事板，请明确所用版本")
+            link.setdefault("panel", {"path": path, "columns": cols, "rows": rows, "index": i})
+    if not links:
+        raise ValueError("制作计划至少需要一条镜头或故事板记录")
+    return links
 
 
 def parse_studio_script(text: str) -> dict[str, Any]:
@@ -1247,6 +1389,13 @@ def read_episode(episode_id: str, documents: dict[str, Optional[str]], review: O
     script = _attempt(problems, SCREENPLAY, parse_studio_script if studio else parse_screenplay, documents.get(SCREENPLAY))
     settings = None if studio else _attempt(problems, SETTINGS, parse_settings, documents.get(SETTINGS))
     board = _attempt(problems, STORYBOARD, parse_studio_board if studio else parse_storyboard, documents.get(STORYBOARD))
+    if studio and board:
+        labels = {scene_key(sc["id"]): sc["id"] for sc in (script or {}).get("scenes", [])}
+        for shot in board["shots"]:
+            if shot.get("sceneKey"):
+                shot["scene"] = labels.setdefault(shot["sceneKey"], shot["scene"])
+        if any("sceneKey" in shot and not shot["sceneKey"] for shot in board["shots"]):
+            problems.append("部分分镜缺少可识别的场次标题，按场查看可能不完整。")
     if studio and script:
         expand_inline_dialogue(script, board)
     images = _attempt(problems, IMAGE_PROMPTS, parse_image_prompts, documents.get(IMAGE_PROMPTS))

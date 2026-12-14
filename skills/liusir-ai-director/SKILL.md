@@ -5,6 +5,8 @@ description: Create, revise, or diagnose screenplays and develop director treatm
 
 # Director Agent
 
+工作室项目（含 film-drama.json）按[资产与逐镜制作](../../references/资产与逐镜制作.md)选择保存位置、回读并登记。先核对本片《制作计划.json》（如有），沿用原镜号、工序和所选资产。视频分组与投送只覆盖受托生成的部分，保留其余镜头的实际制作方式。
+
 Write readable screenplays and make director decisions about story, performance, audience experience, image, sound and time. The requested artifact comes first. An approved director plan is an input to preserve; shot expansion from that plan belongs to the storyboard stage.
 
 ## 工作室作品的导演依据

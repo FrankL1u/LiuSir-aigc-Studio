@@ -5,6 +5,11 @@ import re
 import sys
 from urllib.parse import unquote, urlsplit
 
+if __package__:
+    from .studio_rules import ASSETS, IMAGES, ORIGINAL_SOURCES, SOURCE_TYPES, asset_file_issue, routing_issue, views
+else:
+    from studio_rules import ASSETS, IMAGES, ORIGINAL_SOURCES, SOURCE_TYPES, asset_file_issue, routing_issue, views
+
 HEADINGS = {
     "导演工作台.md": ("0. 覆盖账本", "1. 项目卡", "2. 导演室", "3. 编剧室", "4. 制片/约束室", "5. 资产圣经",
                  "6. 场景与分镜板", "7. Animatic 节奏检查", "8. 生成与后期交接包", "9. 未覆盖 / 待查证 / 下一步"),
@@ -99,10 +104,44 @@ def check_cut(body, lookup):
         lookup(source)
 
 
-def check_asset(path, lookup, body):
+def check_asset_path(ref, rel):
+    require(isinstance(ref, str) and ref.strip() and ref != str(rel) and ref == Path(ref).as_posix()
+            and not Path(ref).is_absolute() and Path(ref).parts
+            and not any(part.startswith(".") for part in Path(ref).parts), "资产文件或来源路径错误")
+
+
+def check_source(data, rel, lookup, require_source):
+    if "source" not in data:
+        # Old contracts can still be read, and text-only designs have no material yet.
+        require(not require_source or not (data.get("files") or data.get("reference_images")),
+                "有实际素材的新建或修订资产须填写 source，提取素材请注明原始文件")
+        return None, set()
+    source = data["source"]
+    require(isinstance(source, dict), "source 须为对象")
+    kind = source.get("type")
+    require(isinstance(kind, str) and kind in SOURCE_TYPES, "资产 source.type 无效")
+    require("file" not in source or "files" not in source, "source.file 和 source.files 只能选一项")
+    refs = [source["file"]] if "file" in source else source.get("files", [])
+    require(isinstance(refs, list), "source.files 须为数组")
+    if kind in ORIGINAL_SOURCES or kind == "extracted":
+        require(refs, "直接引用或提取加工的资产须填写 source.file 或 source.files")
+    if "description" in source:
+        require(isinstance(source["description"], str) and source["description"].strip(), "来源说明不能为空")
+    for ref in refs:
+        check_asset_path(ref, rel)
+        if kind in ORIGINAL_SOURCES:
+            require(ref.startswith("输入/"), "用户、客户和外部原件应存入输入目录")
+        else:
+            require(ref not in data.get("files", []), "加工前的来源和输出文件不能相同")
+        lookup(ref)
+    return kind, set(refs)
+
+
+def check_asset(path, lookup, body, rel, *, require_source=False):
     data = json.loads(body)
     require(isinstance(data, dict), "资产 JSON 须为对象")
     if path.name == "资产登记.json":
+        require(str(rel) == "设定集/资产登记.json", "资产登记须位于设定集根目录")
         rows = data.get("assets")
         require(isinstance(rows, list), "资产登记缺少 assets 数组")
         ids = set()
@@ -111,32 +150,76 @@ def check_asset(path, lookup, body):
             ids.add(row["asset_id"])
             contract = lookup(row.get("contract", ""))
             require(contract.name == "资产设定.json", "采用版本须指向资产合同")
-            checked = json.loads(contract.read_text(encoding="utf-8"))
-            require(row.get("asset_id") == checked.get("asset_id") and row.get("version") == checked.get("version"), "采用版本与合同不符")
-            images = row.get("reference_images")
-            require(isinstance(images, list) and images and set(images).issubset(checked.get("reference_images", [])), "采用的图片与合同不符")
-            for ref in images:
-                lookup(ref)
+            raw = contract.read_text(encoding="utf-8")
+            check_asset(contract, lookup, raw, Path(row["contract"]))
+            checked = json.loads(raw)
+            require(row["asset_id"] == checked["asset_id"] and row.get("version") == checked["version"], "采用版本与合同不符")
+            require(row.get("reference_images") or row.get("files"), "采用版本须指定实际图片或文件")
+            for field in ("reference_images", "files"):
+                refs = row.get(field, [])
+                require(isinstance(refs, list) and set(refs).issubset(checked.get(field, [])), "采用文件与合同不符")
+                for ref in refs:
+                    lookup(ref)
         return
     common = ("asset_id", "asset_type", "version", "status", "reference_images", "locked_features",
               "design_basis", "material_keywords", "state_contract", "source_skill", "quality_check")
     extra = {"character": ("required_views", "view_coverage"), "scene": ("spatial_contract",), "prop": ()}
     kind = data.get("asset_type")
-    require(kind in extra, "资产类型错误")
-    missing = [k for k in common + extra[kind] if k not in data]
+    require(isinstance(kind, str) and (kind in ASSETS or re.fullmatch(r"x-[a-z][a-z0-9-]*", kind)), "资产类型错误")
+    category = ASSETS.get(kind, data.get("category"))
+    require(len(rel.parts) == 4 and not any(x.startswith(".") for x in rel.parts) and rel.parts[0] == "设定集" and
+            (rel.parts[1] == category or (kind == "character" and rel.parts[1] == "角色")), "资产类型与目录不符")
+    if kind not in ASSETS:
+        require(category not in {*ASSETS.values(), "角色", "风格样张", "视觉风格样张"} and "·" not in category
+                and not category.startswith("."), "请为扩展资产指定独立分类目录")
+    if kind not in extra:
+        common = ("asset_id", "name", "version", "status", "reference_images", "files", "quality_check")
+    missing = [k for k in common + extra.get(kind, ()) if k not in data]
     require(not missing, "资产合同缺字段：" + "、".join(missing))
-    require(isinstance(data["reference_images"], list), "reference_images 须为数组")
-    for ref in data["reference_images"]:
-        lookup(ref)
+    for field in ("asset_id", "version", "status", "name"):
+        if field in data:
+            require(isinstance(data[field], str) and data[field].strip(), f"资产 {field} 不能为空")
+    source_type, originals = check_source(data, rel, lookup, require_source)
+    for field in ("reference_images", "files"):
+        refs = data.get(field, [])
+        require(isinstance(refs, list), f"{field} 须为数组")
+        for ref in refs:
+            check_asset_path(ref, rel)
+            if field == "files":
+                issue = asset_file_issue(ref, source_type, originals)
+                require(not issue, f"{ref}：{issue}")
+            target = lookup(ref)
+            if field == "reference_images":
+                require(target.suffix.lower() in IMAGES, "非图片素材请写入 files")
 
 
-def check_document(root, path, lookup, body=None):
+def check_plan(rel, lookup, body):
+    require(re.fullmatch(r"影片/(?:EP[0-9]{3,}/)?制作计划.json", str(rel)), "制作计划须放本片目录")
+    board = lookup(str(rel.parent / "分镜.md"))
+    links = views.production_links(json.loads(body), views.parse_studio_board(board.read_text(encoding="utf-8"), strict=True),
+                                   rel.parent.as_posix())
+    for link in links.values():
+        for contract in link["assets"]:
+            path = lookup(contract)
+            check_asset(path, lookup, path.read_text(encoding="utf-8"), Path(contract))
+        if "reference" in link:
+            lookup(link["reference"])
+        if "panel" in link:
+            lookup(link["panel"]["path"])
+
+
+def check_document(root, path, lookup, body=None, *, require_source=False):
     candidate = body is not None
     rel = path.relative_to(root)
     if rel.parts[0] == "输入":
         return
+    issue = routing_issue(rel)
+    require(not issue, issue)
+    if path.name == "制作计划.json":
+        check_plan(rel, lookup, body if candidate else path.read_text(encoding="utf-8"))
     if path.name in ("资产登记.json", "资产设定.json"):
-        check_asset(path, lookup, body if body is not None else path.read_text(encoding="utf-8"))
+        check_asset(path, lookup, body if body is not None else path.read_text(encoding="utf-8"), rel,
+                    require_source=candidate or require_source)
     if path.suffix.lower() != ".md":
         return
     if body is None:
@@ -150,6 +233,7 @@ def check_document(root, path, lookup, body=None):
     if path.name == "分镜.md":
         lines = body.splitlines()
         tables = []
+        count = 0
         for i in range(1, len(lines)):
             if re.fullmatch(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*", lines[i]):
                 cells = tuple(x.strip().replace("／", "/") for x in lines[i-1].strip().strip("|").split("|"))
@@ -158,12 +242,15 @@ def check_document(root, path, lookup, body=None):
                 for row in lines[i+1:]:
                     if "|" not in row:
                         break
+                    count += 1
                     columns = re.split(r"(?<!\\)\|", row.strip().strip("|"))
                     require(len(columns) == len(BOARD) and all(c.strip() for c in columns),
                             "每镜须填写时间、景别/机位、摄影机、画面与动作、台词/声音五格")
         require(tables, "分镜缺少五列表格")
         for header in tables:
             ordered(header, BOARD, "分镜表头")
+        parsed = views.parse_studio_board(body, strict=True)
+        require(len(parsed["shots"]) == count, "工作台识别的镜头数量与分镜行数不符")
     if path.parent.name == "视频提示词":
         check_video_master(body, shot_fields=candidate)
     if path.name == "剪辑单.md":
