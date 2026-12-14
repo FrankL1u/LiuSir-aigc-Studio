@@ -8,7 +8,8 @@ import sys
 import threading
 from urllib.parse import urlencode
 
-TOOLS = Path(__file__).resolve().parents[2] / "skills/liusir-libtv-production/scripts"
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT.parent / "liusir-libtv-production/scripts" if (ROOT / "SKILL.md").is_file() else ROOT / "libtv"
 _login_lock = threading.Lock()
 
 
@@ -27,6 +28,8 @@ def browser_login():
 
 
 def run(*args, timeout=90):
+    if not TOOLS.is_dir():
+        raise ValueError("当前工作台未包含 LibTV 工具，请通过完整工作室使用画布功能。")
     result = subprocess.run(args, cwd=TOOLS, stdin=subprocess.DEVNULL, capture_output=True,
                             text=True, timeout=timeout)
     if result.returncode:

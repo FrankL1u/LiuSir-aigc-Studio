@@ -37,7 +37,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 MINIMUM_PYTHON = (3, 9)
 if sys.version_info < MINIMUM_PYTHON:
     raise SystemExit(
-        "short-drama needs Python {}.{} or newer; this interpreter is {}.{}".format(
+        "liusir-workbench needs Python {}.{} or newer; this interpreter is {}.{}".format(
             *MINIMUM_PYTHON, sys.version_info.major, sys.version_info.minor
         )
     )
@@ -147,7 +147,7 @@ def load_project_tool(root: Path) -> ModuleType:
     """Dynamically load the suite's canonical project status implementation."""
     root = root.resolve()
     installed_script = root / "scripts/project_tool.py"
-    repository_script = root / "skills/short-drama/scripts/project_tool.py"
+    repository_script = root / "skills/liusir-workbench/scripts/project_tool.py"
     script = installed_script if installed_script.is_file() else repository_script
     spec = importlib.util.spec_from_file_location("dashboard_project_tool", script)
     if spec is None or spec.loader is None:
@@ -2309,6 +2309,7 @@ def _detached_child(
 ) -> subprocess.Popen[bytes]:
     command = [
         sys.executable,
+        "-I",
         "-B",
         str(Path(__file__).resolve()),
         "--workspace",
@@ -2446,6 +2447,8 @@ def main(argv: list[str] | None = None) -> int:
                 workspace = parent
                 break
     session_path = session_file_for(workspace, args.session_file)
+    if not args.session_file and session_path.parent.is_symlink():
+        parser.error(f"工作台目录不能是符号链接：{session_path.parent}")
     if not (args.status or args.stop) and not workspace.is_dir():
         # Creating a mistyped --workspace and serving it as an empty dashboard
         # leaves a long-lived server for a directory that never existed.
@@ -2475,6 +2478,18 @@ def main(argv: list[str] | None = None) -> int:
         stopped = stop_session(session_path)
         print("Dashboard stopped" if stopped else "No dashboard was running", flush=True)
         return 0
+
+    # The project copy omits the installer, so it also runs without this Skill.
+    if (SKILL_ROOT / "scripts/project_app.py").is_file():
+        try:
+            server = load_views("project_app").prepare(SKILL_ROOT, workspace)
+        except (OSError, ValueError) as exc:
+            print(f"无法生成工作台，使用技能内置版本：{exc}", file=sys.stderr)
+        else:
+            if server is not None:
+                options = sys.argv[1:] if argv is None else argv
+                os.execv(sys.executable, [sys.executable, "-I", "-B", str(server), *options])
+            print("保留已有的不同版本，本次使用技能内置工作台。", file=sys.stderr)
 
     existing = read_session(session_path)
     if (

@@ -52,23 +52,23 @@ IFS= read -r skills_dir
 
 ## 在哪里看项目
 
-在对话里说 **“打开项目工作台”**，就能在本机浏览器里看作品总览、制作阶段和已有文件。同一目录管理多部作品时，从总览顶部切换片名。也可以直接打开本地文件，例如单片项目中的 `影片/剧本.md`、`影片/分镜.md` 和 `影片/视频提示词.md`。多集项目的对应文件保存在 `影片/EP001/` 等分集目录。
+在对话里说 **“打开项目工作台”**，或直接调用 [`$liusir-workbench`](skills/liusir-workbench/SKILL.md)，就能在本机浏览器里看作品总览、制作阶段和已有文件。同一目录管理多部作品时，从总览顶部切换片名。也可以直接打开本地文件，例如单片项目中的 `影片/剧本.md`、`影片/分镜.md` 和 `影片/视频提示词.md`。多集项目的对应文件保存在 `影片/EP001/` 等分集目录。
 
 [资产与逐镜制作](references/资产与逐镜制作.md)说明如何复用图形、声音、动画等资产，如何把一镜的实拍、生成和合成分别记入制作计划，以及如何关联故事板与单镜图。
 
 <details>
 <summary>从终端打开或关闭工作台</summary>
 
-从仓库根目录运行，将路径替换为你的作品目录或多个作品的父目录。
+从仓库根目录运行，将路径替换为你的作品目录或多个作品的父目录。首次打开会在指定工作区生成 `.liusir-dashboard/app/`，后续打开会复用它。保留这个目录，之后在作品根目录运行 `python3 -B .liusir-dashboard/app` 即可独立打开工作台。
 
 ```sh
-python3 -B workbench/scripts/dashboard_server.py --workspace "<作品目录>" --detach --open
+python3 -B skills/liusir-workbench/scripts/dashboard_server.py --workspace "<作品目录>" --detach --open
 ```
 
 关闭工作台时，在同一目录运行以下命令。
 
 ```sh
-python3 -B workbench/scripts/dashboard_server.py --workspace "<作品目录>" --stop
+python3 -B skills/liusir-workbench/scripts/dashboard_server.py --workspace "<作品目录>" --stop
 ```
 
 </details>
@@ -83,6 +83,7 @@ python3 -B workbench/scripts/dashboard_server.py --workspace "<作品目录>" --
 | Skill | 说明 | 用途 | 典型交付物 |
 |---|---|---|---|
 | **导演访谈** · [liusir-director-grill](skills/liusir-director-grill/SKILL.md) | 项目基本信息采集与深度访谈 | 采集已有想法、材料和创作边界 | 项目卡及按需保存的导演访谈记录 |
+| **项目网页工作台** · [liusir-workbench](skills/liusir-workbench/SKILL.md) | 在本机浏览器查看已有作品 | 打开、查询或关闭工作台，切换作品 | 作品总览、制作进度、分镜与资产预览 |
 | **编剧与导演** · [liusir-ai-director](skills/liusir-ai-director/SKILL.md) | 从故事、剧本到分镜前的导演决策 | 定全片方向，写或改剧本，设计观众何时知道什么 | 项目卡（全局创作 brief）、剧本或修订稿、剧本诊断、导演阐述、逐场导演处理；完整工作台可含制片约束、资产与场次表 |
 | **短剧生产统筹** · [liusir-production-planning](skills/liusir-production-planning/SKILL.md) | 把导演决定拆成可执行、可检查的制作要求 | 开拍前理清角色与道具状态、空间走位、光源和动作衔接 | 资产与状态要求、调度图、布光图、动作分解或草图转镜头说明、生成前检查结果，向提示词工种交接镜头与资产条件 |
 | **分镜与摄影** · [liusir-storyboard](skills/liusir-storyboard/SKILL.md) | 把剧本和已定导演方案落实到镜头 | 比较拍法，设计观看顺序、切点、运镜、表演与声音 | 备选拍法、五列分镜表（时间、景别／机位、摄影机、画面与动作、台词／声音）或局部修订稿；要求出图时可交分镜图 |
@@ -117,7 +118,7 @@ python3 -B workbench/scripts/dashboard_server.py --workspace "<作品目录>" --
 
 ## 来源与许可
 
-- [工作台 MIT 许可](workbench/LICENSE)
+- [工作台 MIT 许可](skills/liusir-workbench/LICENSE)
 - [ZenStory 视频提示词参考与许可](skills/liusir-video-prompts/upstream-guide.md)
 - [ai-film-skills 项目](https://github.com/62656456/ai-film-skills/tree/5fda5740853969c3dcb690b5b386dd1acc4c5f02) · [Apache 2.0 许可](skills/liusir-storyboard/LICENSE) · [商业使用说明](https://github.com/62656456/ai-film-skills/blob/5fda5740853969c3dcb690b5b386dd1acc4c5f02/COMMERCIAL_USE.md)
 - [上游第三方声明](THIRD_PARTY_NOTICES.md)

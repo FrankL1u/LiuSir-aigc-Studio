@@ -5,7 +5,7 @@ import re
 
 # Use the actual workbench reader even when this script runs outside the repository.
 _spec = importlib.util.spec_from_file_location("studio_views", Path(__file__).resolve().parents[1] /
-                                              "workbench/scripts/creator_views.py")
+                                              "skills/liusir-workbench/scripts/creator_views.py")
 views = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(views)
 

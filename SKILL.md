@@ -35,7 +35,7 @@ description: 刘Sir AI 影视工作室统一入口。解答制作流程问题、
 
 ### 打开项目网页工作台
 
-用户要求“打开项目工作台”“在网页里看这个项目”时，执行 `python3 -B "<技能根>/workbench/scripts/dashboard_server.py" --workspace "<作品目录或项目父目录>" --detach --open`。从影片或分集子目录启动会定位所属项目。多项目目录在总览顶部显示作品选择菜单。网页从当前工程读取原件，单纯打开网页时跳过立项和制作流程。
+用户要求“打开项目工作台”“在网页里看这个项目”、查询网页工作台状态或关闭工作台时，把作品目录或多作品父目录和本次操作交给[项目网页工作台](skills/liusir-workbench/SKILL.md)。只查看项目时跳过立项和制作流程。
 
 作品封面单独制作。创作者指定采用某张封面后，按[项目文件规则](references/项目文件规则.md)登记图片，并将其项目相对路径写入作品清单的可选字段 `cover`。新建项目时留空。
 
@@ -171,7 +171,8 @@ description: 刘Sir AI 影视工作室统一入口。解答制作流程问题、
 | 任务 | 读取的技能 |
 |---|---|
 | 新项目基本信息弹窗、补采缺项、深入导演访谈 | [liusir-director-grill](skills/liusir-director-grill/SKILL.md) |
-| 创意发展、剧本、改稿、导演方案、导演工作台 | [liusir-ai-director](skills/liusir-ai-director/SKILL.md) |
+| 打开、查询或关闭项目网页工作台 | [liusir-workbench](skills/liusir-workbench/SKILL.md) |
+| 创意发展、剧本、改稿、导演方案、编写或更新《导演工作台.md》 | [liusir-ai-director](skills/liusir-ai-director/SKILL.md) |
 | 人物设定、定妆图、人物造型与状态参考 | [liusir-character-design](skills/liusir-character-design/SKILL.md) |
 | 场景设定、主图、反打或同空间多机位 | [liusir-set-design](skills/liusir-set-design/SKILL.md) |
 | 道具造型、细节、使用状态及参考图 | [liusir-prop-design](skills/liusir-prop-design/SKILL.md) |

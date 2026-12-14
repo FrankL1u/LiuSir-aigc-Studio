@@ -6,9 +6,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "workbench/scripts"))
+sys.path.insert(0, str(ROOT / "skills/liusir-workbench/scripts"))
 import dashboard_server as dashboard
 
 BOARD = """## 第一段 起点
@@ -52,6 +53,55 @@ class StudioTest(unittest.TestCase):
             return store.episode(store.discover()[0][0]["id"], ep)
         finally:
             store.close()
+
+    def test_portable_dashboard(self):
+        self.run_cli("init", "--count", "2")
+        entry = [sys.executable, "-B", dashboard.__file__, "--workspace", self.root / "影片/EP002"]
+        app = self.root / ".liusir-dashboard/app"
+
+        def run(command, option, code=0):
+            proc = subprocess.run([*command, option], cwd=self.tmp.name, capture_output=True,
+                                  text=True, timeout=30)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            return proc.stdout
+
+        self.assertFalse(json.loads(run(entry, "--status", 1))["running"])
+        self.assertFalse(app.exists())
+        try:
+            run(entry, "--detach")
+            server = app / "scripts/dashboard_server.py"
+            modified = server.stat().st_mtime_ns
+            self.assertTrue((app / "libtv/canvas_cli.py").is_file())
+            self.assertTrue((app / "LICENSE").is_file())
+            session = json.loads(run(entry, "--status"))
+            self.assertEqual(Path(session["workspace"]), self.root)
+            self.assertIn(session["url"], run(entry, "--detach"))
+            self.assertEqual(server.stat().st_mtime_ns, modified)
+        finally:
+            run(entry, "--stop")
+
+        moved = self.root.rename(self.root.parent / "搬迁后的作品")
+        standalone = [sys.executable, "-B", moved / ".liusir-dashboard/app"]
+        try:
+            run(standalone, "--detach")
+            session = json.loads(run(standalone, "--status"))
+            self.assertEqual(Path(session["workspace"]), moved)
+            base, token = session["url"].split("#")
+            with urlopen(base + "app.js", timeout=5) as response:
+                self.assertEqual(response.status, 200)
+            request = Request(base + "api/projects", headers={"X-Short-Drama-Token": token})
+            with urlopen(request, timeout=5) as response:
+                self.assertEqual(len(json.load(response)["projects"]), 1)
+        finally:
+            run(standalone, "--stop")
+
+    def test_preserve_project_dashboard_changes(self):
+        self.run_cli("init", "--count", "1")
+        installer = dashboard.load_views("project_app")
+        server = installer.prepare(dashboard.SKILL_ROOT, self.root)
+        server.write_text("# 本地自定义版本")
+        self.assertIsNone(installer.prepare(dashboard.SKILL_ROOT, self.root))
+        self.assertEqual(server.read_text(), "# 本地自定义版本")
 
     def test_board(self):
         self.run_cli("init", "--count", "1", "--type", "科普动画")
