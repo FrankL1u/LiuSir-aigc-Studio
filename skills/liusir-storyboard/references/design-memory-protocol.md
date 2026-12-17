@@ -35,15 +35,15 @@
 初始化一次：
 
 ```text
-python scripts/design_memory.py init --project-root <作品目录> --project-id <稳定作品ID> --source <根内剧本相对路径>
+python3 scripts/design_memory.py init --project-root "<作品目录>" --project-id "<稳定作品ID>" --source "<根内剧本相对路径>"
 ```
 
 开始一场、修改一场或从新上下文恢复时：
 
 ```text
-python scripts/design_memory.py context --project-root <作品目录> --compact
-python scripts/design_memory.py context --project-root <作品目录> --scene <场景ID> --compact
-python scripts/design_memory.py context --project-root <作品目录> --topics framing motion --compact
+python3 scripts/design_memory.py context --project-root "<作品目录>" --compact
+python3 scripts/design_memory.py context --project-root "<作品目录>" --scene "<场景ID>" --compact
+python3 scripts/design_memory.py context --project-root "<作品目录>" --topics framing motion --compact
 ```
 
 实际读取返回的源原文、全片导演意图、用户锁定事实、当前候选与场景状态。用 revision 与 sha256 保存本次读取基线；不能只看文件时间或最高版本名。已有场景返回 scene_sha256，下一场据此绑定前一场。
@@ -83,39 +83,39 @@ motion主题另外返回本包 `fcml-motion-index.md` 短索引，按需查机�
 
 ```json
 {
-  "scene_id": "scene-one",
+  "scene_id": "<场景ID>",
   "source_lines": [1, 1],
-  "dramatic_change": "邀请提出后，对方留下但没有落座",
-  "director_intent": "让邀请与未落座的关系在同一画面中可读",
-  "enter_state": {"chair": "empty"},
-  "exit_state": {"chair": "empty"},
+  "dramatic_change": "<本场发生的戏剧变化>",
+  "director_intent": "<本场导演意图>",
+  "enter_state": {"<状态项>": "<实际状态>"},
+  "exit_state": {"<状态项>": "<实际状态>"},
   "previous_scene": null,
   "duration_seconds": 4,
-  "design_questions": ["怎样同时看见人物关系和没有被占用的空位？"],
+  "design_questions": ["<本场需要解决的观看问题>"],
   "knowledge_topics": ["framing", "continuity"],
   "axis": {"status": "defined", "start": [0, 0], "end": [2, 0], "allowed_side": "positive"},
   "shots": [{
-    "shot_id": "shot-one", "start": 0, "end": 4,
-    "viewing_task": "看见人物与空位的关系",
-    "framing": "人物与空位同框，关键关系不被裁掉",
-    "camera": {"path": [[1, 3]], "orientation": "朝向空位"},
-    "motion": {"description": "固定观察"},
-    "ending": "人物仍在，空位仍未被占用",
-    "enter_state": {"chair": "empty"},
-    "exit_state": {"chair": "empty"}
+    "shot_id": "<镜头ID>", "start": 0, "end": 4,
+    "viewing_task": "<本镜观看任务>",
+    "framing": "<构图和边界>",
+    "camera": {"path": [[1, 3]], "orientation": "<摄影机朝向>"},
+    "motion": {"description": "<实际运动或停留>"},
+    "ending": "<本镜落点>",
+    "enter_state": {"<状态项>": "<实际状态>"},
+    "exit_state": {"<状态项>": "<实际状态>"}
   }]
 }
 ```
 
-第二场起 previous_scene 是含 scene_id 与 sha256 的对象，哈希从上次实际 context 输出取得。镜头状态变化时添加 state_changes，例如 key 为 chair、from 为 empty、to 为 occupied、action 为当前剧本中明确可见的落座过程。例子的4秒、同框和固定机位不是通用要求；完整镜头含义在可读分镜中准确表达，进入视频提示词阶段再编译到第六模块的时间轴。
+第二场起 previous_scene 是含 scene_id 与 sha256 的对象，哈希从上次实际 context 输出取得。镜头状态变化时添加 state_changes，用 key、from、to、action 记录变化项、前态、后态与原文可见行动。以上行号、秒数、坐标和轴线只展示字段类型，按当前原文与场面调度填写；完整镜头含义在可读分镜中准确表达，进入视频提示词阶段再编译到第六模块的时间轴。
 
 镜头的 enter_state 与 exit_state 写最少但足以继承的事实，如人物所在侧、道具持有人、门的开关、已经看见的证据。发生改变时，state_changes 逐项记录 key、from、to 和可见 action；字典自洽不证明这段动作具有充分因果，仍需阅读剧本与镜头语义。
 
 上一镜尾态必须与下一镜初态对上；下一场绑定上一场的 scene_id 和 sha256。原文明确时间省略、异地切换或必要的场间变化时，用 entry_changes 记录 key、from、to 与对应原文的 action，把上场尾态转换为本场初态；没有变化依据不能补猜，也不为过检查补拍过场。改动上游使下游绑定过期时，重新核对受影响段落，不自动覆盖下游新决定。
 
 ```text
-python scripts/design_memory.py commit --project-root <作品目录> --input <根内提案路径> --expected-revision <读取版本> --expected-sha256 <读取哈希>
-python scripts/design_memory.py check --project-root <作品目录> --scene <场景ID>
+python3 scripts/design_memory.py commit --project-root "<作品目录>" --input "<根内提案路径>" --expected-revision "<读取版本>" --expected-sha256 "<读取哈希>"
+python3 scripts/design_memory.py check --project-root "<作品目录>" --scene "<场景ID>"
 ```
 
 只有写入成功才称“已保存”；随后重新运行 context，核对实际落盘结果。版本冲突、源漂移、缺字段或继承错误时先读取冲突细节，不能重试覆盖或虚构成功。
@@ -141,7 +141,7 @@ python scripts/design_memory.py check --project-root <作品目录> --scene <场
 按当前请求交付：分镜设计或镜头表直接用于审阅；视频提示词另按六模块合同编译；明确两者都要时分开提供。恢复记录不恢复过期交付模式，用户最新指令优先。工作记录、版本、程序错误细节和哈希不进入用户成品。
 
 ```text
-python scripts/design_memory.py export --project-root <作品目录> --scene <场景ID> --text <根内待交付正文> --output <根内新回执路径> --expected-revision <读取版本> --expected-sha256 <读取哈希>
+python3 scripts/design_memory.py export --project-root "<作品目录>" --scene "<场景ID>" --text "<根内待交付正文>" --output "<根内新回执路径>" --expected-revision "<读取版本>" --expected-sha256 "<读取哈希>"
 ```
 
 check 与 export 的 ready 和 needs_geometry_review 只描述所选场景；export 的 geometry_verified 也只按该场判断，其他场的几何待审标记不阻止导出该场。全片状态仍须通过源、时间、轴线、状态继承等结构核对，其他场的真正错误仍会阻止检查或导出。context 与 commit 的 design_ready 保留全片口径。

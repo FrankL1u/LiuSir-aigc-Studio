@@ -37,7 +37,7 @@
 - **声音与字幕**：支持挂载 `音效`、`配音`、`环境声` 与逐字照抄《剧本.md》的 `字幕`（支持 `重点` 词高亮）；静帧段支持 `运镜` 参数。
 - **可选画面文字叠加层**：`字卡`、`卡片`、`角标` 为通用叠字样式，`系统面板`/`任务面板`（含品阶标签与倒计时）为面向系统流题材预置的**可选模板**，非此类题材无需使用。
 
-完整字段语法、取值范围与标点约定见 [剪辑单格式规范](format-spec.md)，成稿示范见 [剪辑单样例](../assets/剪辑单.md)。
+完整字段语法、取值范围与标点约定见 [剪辑单格式规范](format-spec.md)，填写时使用[剪辑单范本](../assets/剪辑单.md)。
 
 ## 命令与无 Remotion 降级路径
 
@@ -46,9 +46,9 @@
 命令行工具由 [edit_tool.py](../scripts/edit_tool.py) 提供：
 
 ```text
-<PYTHON> "<SKILL_DIR>/scripts/edit_tool.py" check <本片目录> --project-root <project> [--partial]
-<PYTHON> "<SKILL_DIR>/scripts/edit_tool.py" render <本片目录> --project-root <project> [--partial] [--no-subtitles] [--subtitles ffmpeg|remotion] [--screen-text-mode auto|remotion|ffmpeg|off] [--overlay-renderer <cmd>] [--remotion-workspace <outside-project-dir>] [--remotion-concurrency N]
-<PYTHON> "<SKILL_DIR>/scripts/edit_tool.py" verify <本片目录> --project-root <project> [--partial]
+<PYTHON> "<SKILL_DIR>/scripts/edit_tool.py" check "<本片绝对路径>" --project-root "<项目目录>" [--partial]
+<PYTHON> "<SKILL_DIR>/scripts/edit_tool.py" render "<本片绝对路径>" --project-root "<项目目录>" [--partial] [--no-subtitles] [--subtitles ffmpeg|remotion] [--screen-text-mode auto|remotion|ffmpeg|off] [--overlay-renderer <cmd>] [--remotion-workspace <outside-project-dir>] [--remotion-concurrency N]
+<PYTHON> "<SKILL_DIR>/scripts/edit_tool.py" verify "<本片绝对路径>" --project-root "<项目目录>" [--partial]
 ```
 
 - `check`（硬检查与软门禁分离）：

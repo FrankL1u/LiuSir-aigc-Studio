@@ -19,7 +19,7 @@ description: 审核并版本化写入 D｜数据分析知识语义层，只用�
 2. 若用户只说“分析”“调用D”“生成候选”或没有明确批准，立即停止；不要创建、修改、覆盖或删除语义层。
 3. 读取 [semantic-contract.md](references/semantic-contract.md) 检查字段与分区。
 4. 读取 [versioning-and-expiry.md](references/versioning-and-expiry.md) 执行版本、过期与冲突策略。
-5. 对候选 JSON/JSONL 运行 `python scripts/validate_candidate.py <file>`；修复全部 error。
+5. 对候选 JSON/JSONL 运行 `python scripts/validate_candidate.py "<file>"`；修复全部 error。
 6. 按 `references/semantic-write-contract.md` 使用宿主的直接文件或语义数据写入能力更新本次明确提供的目标；写入前保留旧版本并运行本地校验脚本。若本轮没有可写目标或直接写入能力，生成完整待写入包，不声称已经更新。
 7. 写入后输出新增、替代、保留争议和未写入条目清单，并提供版本与复查日期。
 

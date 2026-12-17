@@ -39,7 +39,7 @@ description: 基于可验证的官方和权威来源分析影视、微短剧、�
 
 ## 检查、修复与结束
 
-有CSV/JSONL数据集时运行 `python scripts/validate_dataset.py <dataset.csv|dataset.jsonl>`，修复error并解释仍相关的warning。仅查询一项事实、解释指标或改正文时，不为运行检查器而虚构数据集。
+有CSV/JSONL数据集时运行 `python scripts/validate_dataset.py "<dataset.csv|dataset.jsonl>"`，修复error并解释仍相关的warning。仅查询一项事实、解释指标或改正文时，不为运行检查器而虚构数据集。
 
 核对本次实际涉及的来源、口径、计算、表格与结论强度；失败修具体数据或降低结论，复查受影响部分。不因资料缺口无限扩大检索，把无法支持的判断明确留为未知。
 

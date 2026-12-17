@@ -27,15 +27,14 @@
 从本包根运行（脚本只有 Python 标准库）：
 
 ```text
-python -B scripts/fcml_motion.py search --query "进入" --operation translation --limit 6
-python -B scripts/fcml_motion.py get --id fcml-049 --id fcml-012
-python -B scripts/fcml_motion.py get --id yj058
-python -B scripts/fcml_motion.py adapt --id fcml-049 --input 当前任务临时变量.json
-python -B scripts/fcml_motion.py audit
-python -B scripts/fcml_motion.py validate
+python3 -B scripts/fcml_motion.py search --query "<检索词>" --operation "<操作分类>" --limit "<条数>"
+python3 -B scripts/fcml_motion.py get --id "<条目ID>"
+python3 -B scripts/fcml_motion.py adapt --id "<条目ID>" --input "<本次变量文件路径>"
+python3 -B scripts/fcml_motion.py audit
+python3 -B scripts/fcml_motion.py validate
 ```
 
-`search` 是词项查找，用简短名称、别名、用途或源ID筛选，可以多次读取不同小范围；它不替代导演判断。`get` 读取已经选定的规范条目，包括源映射、操作分类、路径阶段、模板变量、空间条件及执行状态。第三个命令会从重复来源 yj058 找到规范 fcml-043。
+`search` 是词项查找，用简短名称、别名、用途或源ID筛选，可以多次读取不同小范围；它不替代导演判断。`get` 读取已经选定的规范条目，包括源映射、操作分类、路径阶段、模板变量、空间条件及执行状态。查询多条时重复 `--id`。按实际需要选用搜索条件和条数。
 
 `adapt` 输入由助手从当前来源整理，用户不填技术表格。JSON中的 `variables` 只放当前场景/摄影决定，必需键以所选条目的 `variables` 为准。采用的效果用 `adopted_effects` 记录，媒介转变还需 `approved_medium_transition: true`；这些是既有采用决定的记录，不是运行工具即获授权。未填变量会报错，脚本不补人物、门、椅、对白、声音或时间。输出仅为可融入逐段画面的摄影过程，不代替一条完整六模块母稿。
 

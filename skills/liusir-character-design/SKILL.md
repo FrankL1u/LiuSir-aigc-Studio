@@ -176,12 +176,14 @@ description: >
 
 ## 10. 注入接口
 
+按本项目实际编号、名称、版本和审阅结果填写。下列待审状态用于新稿。已有版本保留实际状态，使用素材时按[资产来源规则](../../references/资产与逐镜制作.md#素材转化与来源)补齐 `source` 与真实文件路径。
+
 ~~~
 {
-  "name": "人物名称",
+  "name": "<人物名称>",
   "asset_type": "character",
-  "asset_id": "C01",
-  "version": "v1.0",
+  "asset_id": "<人物编号>",
+  "version": "<工作版本>",
   "status": "pending_review",
   "reference_images": [],
   "required_views": ["front_full_body", "side_90_full_body", "back_full_body", "front_bust"],

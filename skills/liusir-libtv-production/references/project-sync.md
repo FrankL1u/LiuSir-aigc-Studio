@@ -19,10 +19,10 @@
 
 在 Web 工作台点击右上角“LibTV 本地未关联”，只登记当前作品的项目名称、工作区 ID、画布名称、UUID 和可打开的地址。优先读取旧画布绑定，再查云端已有项目；单片工作区只有一张画布时沿用原名称。有多个可能的画布时核对链接。查无匹配时显示新建入口，由用户选择是否创建。首次关联采用所在集，在总览采用首部影片。初始化后的入口支持点击或悬停查看本地登记。人物、场景、道具与参考文件的同步由单独的制作委托触发。
 
-1. 用 `libtv status` 核对账户与团队。读已有 workspace、分集画布记录。已有画布链接可取 `projectId`，用 `libtv project <UUID>` 核实能访问。直接操作已有画布可以从这里开始，包括没有所属工作区的画布。
-2. 新建前在目标空间查 `libtv workspace list --name <作品名> --team-id <团队ID>`。查画布用 `libtv project list -w <workspaceId> --name <片名或集名> --team-id <团队ID>`。个人空间的团队 ID 为 0。名称搜索为子串匹配，按需翻页、核对实际名称和归属。同名且难以区分时，给出候选供选择。
-3. 用户要求创建／同步且目标缺失时，先 `libtv workspace create <作品名> --team-id <团队ID>`，保存返回的工作区 ID；随后 `libtv project create <画布名> -w <workspaceId> --team-id <团队ID>`，保存返回的 UUID。每次成功就登记，后一步中断可从前一步继续。接手已有画布时保留原归属。
-4. 获取 `libtv project <UUID>` 的节点及边，结合 `libtv group list -p <UUID>` 查分组，节点详情用 `libtv node <ID> -p <UUID> </dev/null`。单拍用 MOTION，多镜合生用 GROUP；只有文字分镜时先按场和原镜号摆放。空组用 `libtv group create <组名> -p <UUID>`。分组、节点和候选通过真实 ID 定位，展示名供人阅读。
+1. 用 `libtv status` 核对账户与团队。读已有 workspace、分集画布记录。已有画布链接可取 `projectId`，用 `libtv project "<UUID>"` 核实能访问。直接操作已有画布可以从这里开始，包括没有所属工作区的画布。
+2. 新建前在目标空间查 `libtv workspace list --name "<作品名>" --team-id "<团队ID>"`。查画布用 `libtv project list -w "<workspaceId>" --name "<片名或集名>" --team-id "<团队ID>"`。个人空间的团队 ID 为 0。名称搜索为子串匹配，按需翻页、核对实际名称和归属。同名且难以区分时，给出候选供选择。
+3. 用户要求创建／同步且目标缺失时，先 `libtv workspace create "<作品名>" --team-id "<团队ID>"`，保存返回的工作区 ID；随后 `libtv project create "<画布名>" -w "<workspaceId>" --team-id "<团队ID>"`，保存返回的 UUID。每次成功就登记，后一步中断可从前一步继续。接手已有画布时保留原归属。
+4. 获取 `libtv project "<UUID>"` 的节点及边，结合 `libtv group list -p "<UUID>"` 查分组，节点详情用 `libtv node "<ID>" -p "<UUID>" </dev/null`。单拍用 MOTION，多镜合生用 GROUP；只有文字分镜时先按场和原镜号摆放。空组用 `libtv group create "<组名>" -p "<UUID>"`。分组、节点和候选通过真实 ID 定位，展示名供人阅读。
 
 ## 同步与手改
 
@@ -36,7 +36,7 @@
 | 两边都改 | 分别保留互不重叠的修改，同字段冲突展示具体差异；用户已指定哪一版时直接执行该选择。 |
 | 旧画布首次接入、节点消失或无基线 | 先按画布、组号、类型和实际引用确认对应关系。无法唯一识别时列出候选。确认前保留现场。 |
 
-只同步指定范围，保持人工布局和其他组。重用同一画布内同版素材；新版本建新资源节点，让旧候选保留原引用。分配位置时参考现有节点坐标，将共用素材和各组摆在空闲区域。新节点用 `node create`，媒体用 `upload <显示名> -p <UUID> --resource <文件>`。用 `node <目标ID> -p <UUID> --left <素材ID>` 确保连线；替换一个槽位时先核实旧边，再定向处理。组外公用素材在画布级解析边；`-g` 会限制端点范围。回读参数、引用位置和实际边，确认参考顺序与用途。正式稿标记为待补的槽位不能被当作实图运行。仅搭画布时使用普通节点操作，不带 `--run`；`script storyboard` 默认会生成图片。
+只同步指定范围，保持人工布局和其他组。重用同一画布内同版素材；新版本建新资源节点，让旧候选保留原引用。分配位置时参考现有节点坐标，将共用素材和各组摆在空闲区域。新节点用 `node create`，媒体用 `upload "<显示名>" -p "<UUID>" --resource "<文件>"`。用 `node "<目标ID>" -p "<UUID>" --left "<素材ID>"` 确保连线；替换一个槽位时先核实旧边，再定向处理。组外公用素材在画布级解析边；`-g` 会限制端点范围。回读参数、引用位置和实际边，确认参考顺序与用途。正式稿标记为待补的槽位不能被当作实图运行。仅搭画布时使用普通节点操作，不带 `--run`；`script storyboard` 默认会生成图片。
 
 ## 持久化与中断恢复
 
@@ -44,10 +44,10 @@
 
 | key 示例 | 记录内容 |
 |---|---|
-| `workspace`、`canvas/EP001`（单片用 `canvas/film`） | 目标空间、实际 workspaceId、画布 UUID、影片目录 |
+| `workspace`、`canvas/<集号>`（单片用 `canvas/film`） | 目标空间、实际 workspaceId、画布 UUID、影片目录 |
 | `asset/<画布UUID>/<文件摘要>` | 资源节点 ID、源文件相对路径及版本 |
-| `unit/EP001/GROUP-EP001-01` | 画布 UUID、分组与制作节点 ID、成员镜号、最近同步的本地主体及远端对应字段、按顺序排列的参考 ID／用途 |
-| `take/<画布UUID>/<组号>/v01` | 提交状态、实际正文与参数、引用及顺序、源节点、返回的任务或结果标识、衍生节点、下载路径及采用决定 |
+| `unit/<影片标识>/<组号>` | 画布 UUID、分组与制作节点 ID、成员镜号、最近同步的本地主体及远端对应字段、按顺序排列的参考 ID／用途 |
+| `take/<画布UUID>/<组号>/<候选版本>` | 提交状态、实际正文与参数、引用及顺序、源节点、返回的任务或结果标识、衍生节点、下载路径及采用决定 |
 
 ```bash
 python3 scripts/sync_state.py "$work_root" get "$record_key"

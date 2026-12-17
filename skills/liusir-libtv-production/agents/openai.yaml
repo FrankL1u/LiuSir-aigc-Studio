@@ -1,4 +1,4 @@
 interface:
   display_name: "LibTV 画布制作"
   short_description: "建立或关联作品画布，按镜组同步参考与提示词，生成并收回选定素材"
-  default_prompt: "用 $liusir-libtv-production 预览当前作品第三组同步到 LibTV 时会使用的材料。"
+  default_prompt: "用 $liusir-libtv-production 预览当前作品中指定镜组同步到 LibTV 时会使用的材料。"

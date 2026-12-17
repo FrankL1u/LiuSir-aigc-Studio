@@ -11,7 +11,7 @@ license: MIT
 ## 快速开始
 
 ```text
-用 short-drama-video-prompts 技能把 EP001 分镜逐镜写成可直接复制的视频提示词
+用 short-drama-video-prompts 技能把〈指定集号〉的分镜逐镜写成可直接复制的视频提示词
 ```
 
 ## 模式选择（正式项目 vs 轻量起草）

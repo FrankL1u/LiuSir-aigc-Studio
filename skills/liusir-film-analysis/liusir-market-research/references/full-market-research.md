@@ -57,7 +57,7 @@
 运行：
 
 ```text
-python scripts/validate_dataset.py <dataset.csv|dataset.jsonl>
+python scripts/validate_dataset.py "<dataset.csv|dataset.jsonl>"
 ```
 
 修复所有 error；warning 可保留，但必须在报告局限中解释。随后复核反例、口径、日期、图表和结论强度。
