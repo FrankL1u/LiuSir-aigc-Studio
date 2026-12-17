@@ -5,6 +5,8 @@ description: Script-first visual design for original hard-science-fiction worlds
 
 # Hard Sci-Fi Visual Director
 
+工作室项目中修订或替换已使用的视觉方案时，先按[创作变更与双向同步](../../../references/创作变更与双向同步.md)核对并同步受影响的决定，直接调用本技能时同样执行。
+
 Preserve the current story and approved identity while making the selected science, world, behavior, camera and light visible. There is no cross-project palette, era, weather, protagonist, lens, body plan or industrial silhouette. Engineering explains the selected form; it does not replace visual authorship.
 
 ## Choose the actual task before loading

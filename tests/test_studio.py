@@ -320,6 +320,119 @@ class StudioTest(unittest.TestCase):
                          ["影片/EP002/分镜_v02.md"])
         self.run_cli("impact", "../非法路径", ok=False)
 
+    def test_prompt_upstream_and_shot_context(self):
+        self.run_cli("init", "--count", "2")
+        board = "影片/EP002/分镜.md"
+        plan = "影片/EP002/制作计划.json"
+        prompt = "影片/EP002/视频提示词.md"
+        model = "影片/EP002/视频提示词/模型投送稿/GROUP-01_测试.md"
+        page = "影片/EP002/制作成果/故事板/SC01/第01页_v01.png"
+        script = "影片/EP002/剧本.md"
+        other = "影片/EP001/剧本.md"
+        for file in (script, other, prompt, model):
+            self.save(file, "镜02A 走远")
+        self.save(board, BOARD.replace("第02镜", "镜02A"))
+        self.create(page)
+        self.save(plan, {"boards": [dict(path=page, columns=2, rows=2, cells=["01", "02A", None, "2a"])]})
+        self.run_cli("register", script, other, page, plan)
+        self.run_cli("register", board, "--ref", script)
+        self.run_cli("register", prompt, "--ref", board)
+        self.run_cli("register", model, "--ref", prompt)
+        before = (self.root / ".film-drama/state.json").read_bytes()
+        report = self.run_cli("impact", model, "--shot", "镜2a", "--shot", "01")
+        self.assertEqual(report["upstream"], {script: [board], board: [prompt], prompt: [model]})
+        self.assertEqual(report["dependents"], {})
+        shots = report["shot_context"]["shots"]
+        self.assertEqual(shots["02A"]["production"]["panel"]["cells"], [2, 4])
+        self.assertEqual(shots["01"]["next"], "02A")
+        self.assertEqual(shots["02A"]["previous"], "01")
+        self.run_cli("impact", model, "--shot", "02", ok=False)
+        self.run_cli("impact", other, model, "--shot", "01", ok=False)
+        self.assertEqual(before, (self.root / ".film-drama/state.json").read_bytes())
+
+    def test_prompt_edit_before_plan(self):
+        self.run_cli("init", "--count", "1")
+        board = "影片/分镜.md"
+        prompt = "影片/视频提示词.md"
+        self.save(board, BOARD)
+        base = self.save(prompt, "镜01 近景开门")["sha256"]
+        self.run_cli("register", board)
+        self.run_cli("register", prompt, "--ref", board)
+        self.assertEqual(self.run_cli("check")["review"], {})
+        self.save(prompt, "镜01 从远处看她开门", base=base)
+        self.run_cli("register", prompt)
+        self.run_cli("register", prompt)
+        self.assertIn("prompt", self.run_cli("check")["review"][prompt])
+        report = self.run_cli("impact", prompt, "--shot", "01")
+        self.assertEqual(report["shot_context"]["shots"]["01"]["production"], {})
+        self.assertEqual(report["upstream"], {board: [prompt]})
+        self.run_cli("register", board, "--reviewed-prompt", ok=False)
+        self.assertEqual((self.root / board).read_text(), BOARD)
+        self.save(board, BOARD.replace("近景", "远景"), base=hashlib.sha256(BOARD.encode()).hexdigest())
+        self.run_cli("register", board)
+        self.run_cli("register", prompt, "--reviewed-prompt", "--ref", board)
+        self.assertEqual(self.run_cli("check")["review"], {})
+
+    def test_page_change_and_review(self):
+        self.run_cli("init", "--count", "1")
+        board = "影片/分镜.md"
+        plan = "影片/制作计划.json"
+        page = "影片/制作成果/故事板/SC01/第01页_v01.png"
+        new = page.replace("v01", "v02")
+        for path in (page, new):
+            self.create(path)
+        self.save(board, BOARD)
+        def select(path, base=None):
+            return self.save(plan, {"boards": [dict(path=path, columns=2, rows=1, cells=["01", "02"])]},
+                             base=base)["sha256"]
+        first = select(page)
+        self.run_cli("register", board, page, new, plan)
+        self.assertEqual(self.run_cli("check")["review"], {})
+        select(new, first)
+        self.run_cli("register", plan)
+        flags = self.run_cli("check")["review"][plan]
+        self.assertEqual(set(flags), {"01", "02"})
+        self.assertIn("分镜文字未变", flags["01"])
+        self.run_cli("register", plan)
+        self.run_cli("register", plan, "--reviewed-shot", "03", ok=False)
+        self.run_cli("register", board, "--reviewed-shot", "01", ok=False)
+        self.assertEqual(self.run_cli("status")["review"][plan], flags)
+        self.run_cli("register", plan, "--reviewed-shot", "镜1")
+        self.assertEqual(self.run_cli("check")["review"][plan], {"02": flags["02"]})
+        self.run_cli("register", plan, "--reviewed-shot", "02")
+        self.assertEqual(self.run_cli("check")["review"], {})
+
+    def test_single_image_and_text_changes(self):
+        self.run_cli("init", "--count", "1")
+        board = "影片/分镜.md"
+        plan = "影片/制作计划.json"
+        image = "影片/制作成果/分镜参考图/镜01/构图_v01.png"
+        self.create(image)
+        base = self.save(board, BOARD)["sha256"]
+        self.save(plan, {"shots": [dict(shot="01", reference=image)]})
+        self.run_cli("register", board, image, plan)
+        (self.root / image).write_bytes(b"changed")
+        self.run_cli("register", image, plan)
+        self.assertIn("分镜文字未变", self.run_cli("check")["review"][plan]["01"])
+        self.run_cli("register", plan, "--reviewed-shot", "01")
+        self.save(board, BOARD.replace("近景", "远景"), base=base)
+        self.run_cli("register", board, plan)
+        self.assertIn("预览未变", self.run_cli("check")["review"][plan]["01"])
+
+    def test_preview_version_drift(self):
+        self.run_cli("init", "--count", "1")
+        board = "影片/分镜.md"
+        old = "影片/制作成果/故事板/SC01/第01页_v01.png"
+        new = old.replace("v01", "v02")
+        self.create(old)
+        self.create(new)
+        self.save(board, "[合版](<" + new.removeprefix("影片/") + ">)\n" + BOARD)
+        self.run_cli("register", old, new)
+        self.run_cli("register", board, "--ref", old)
+        self.assertEqual(self.run_cli("check")["preview_ref_warnings"], {board: {new: [old]}})
+        self.run_cli("register", board, "--ref", new)
+        self.assertEqual(self.run_cli("check")["preview_ref_warnings"], {})
+
     def test_orphan_custom_candidate_and_change_note(self):
         self.run_cli("init", "--count", "1")
         note = "创作者决策/业务变更.md"
@@ -340,6 +453,7 @@ class StudioTest(unittest.TestCase):
         self.run_cli("register", style, "--ref", a)
         self.assertEqual(self.run_cli("impact", style)["dependents"], {a: [style], b: [style]})
         self.assertEqual(self.run_cli("impact", b)["dependents"], {})
+        self.assertEqual(self.run_cli("impact", b)["upstream"], {style: sorted([a, b]), a: [style]})
 
     def audio_asset(self):
         return dict(asset_id="S01", asset_type="audio", name="动机", version="v01",

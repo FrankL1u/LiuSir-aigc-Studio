@@ -193,11 +193,21 @@ def check_asset(path, lookup, body, rel, *, require_source=False):
                 require(target.suffix.lower() in IMAGES, "非图片素材请写入 files")
 
 
+def plan_context(base, text, plan):
+    board = views.parse_studio_board(text, strict=True)
+    links = views.production_links(plan, board, base)
+    # The dashboard card displays only the first panel. Review every occurrence.
+    for page in plan.get("boards", []):
+        for i, value in enumerate(page["cells"], 1):
+            if value is not None:
+                links[views.shot_key(str(value))]["panel"].setdefault("cells", []).append(i)
+    return board["shots"], links
+
+
 def check_plan(rel, lookup, body):
     require(re.fullmatch(r"影片/(?:EP[0-9]{3,}/)?制作计划.json", str(rel)), "制作计划须放本片目录")
     board = lookup(str(rel.parent / "分镜.md"))
-    links = views.production_links(json.loads(body), views.parse_studio_board(board.read_text(encoding="utf-8"), strict=True),
-                                   rel.parent.as_posix())
+    shots, links = plan_context(rel.parent.as_posix(), board.read_text(encoding="utf-8"), json.loads(body))
     for link in links.values():
         for contract in link["assets"]:
             path = lookup(contract)
@@ -206,6 +216,14 @@ def check_plan(rel, lookup, body):
             lookup(link["reference"])
         if "panel" in link:
             lookup(link["panel"]["path"])
+    return shots, links
+
+
+def local_links(body):
+    for link in re.findall(r"\[[^\]\n]*\]\((<[^>\n]+>|[^)\n]+)\)", body):
+        target = urlsplit(link.strip("<>"))
+        if not target.scheme and not target.netloc and target.path:
+            yield link, unquote(target.path)
 
 
 def check_document(root, path, lookup, body=None, *, require_source=False):
@@ -216,7 +234,7 @@ def check_document(root, path, lookup, body=None, *, require_source=False):
     issue = routing_issue(rel)
     require(not issue, issue)
     if path.name == "制作计划.json":
-        check_plan(rel, lookup, body if candidate else path.read_text(encoding="utf-8"))
+        return check_plan(rel, lookup, body if candidate else path.read_text(encoding="utf-8"))
     if path.name in ("资产登记.json", "资产设定.json"):
         check_asset(path, lookup, body if body is not None else path.read_text(encoding="utf-8"), rel,
                     require_source=candidate or require_source)
@@ -255,11 +273,8 @@ def check_document(root, path, lookup, body=None, *, require_source=False):
         check_video_master(body, shot_fields=candidate)
     if path.name == "剪辑单.md":
         check_cut(body, lookup)
-    for link in re.findall(r"\[[^\]\n]*\]\((<[^>\n]+>|[^)\n]+)\)", body):
-        target = urlsplit(link.strip("<>"))
-        if target.scheme or target.netloc or not target.path:
-            continue
-        destination = path.parent / unquote(target.path)
+    for link, target in local_links(body):
+        destination = path.parent / target
         require(destination.resolve().is_relative_to(root), "链接超出项目：" + link)
         require(destination.is_file() or destination.is_dir(), "链接不存在：" + link)
 

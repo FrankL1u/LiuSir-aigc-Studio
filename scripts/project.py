@@ -14,9 +14,11 @@ import uuid
 
 sys.dont_write_bytecode = True
 if __package__:
+    from .changes import is_prompt, preview_ref_warnings, record_previews, review_items, shot_context
     from .formats import HEADINGS, check_document
     from .studio_rules import asset_contract_for, required_record, routing_issue
 else:
+    from changes import is_prompt, preview_ref_warnings, record_previews, review_items, shot_context
     from formats import HEADINGS, check_document
     from studio_rules import asset_contract_for, required_record, routing_issue
 
@@ -218,6 +220,10 @@ def save_text(root, args):
 
 
 def register(root, records, args):
+    if args.reviewed_shot and (len(args.files) != 1 or Path(args.files[0]).name != "制作计划.json"):
+        raise ValueError("--reviewed-shot 只用于单独登记本片制作计划.json")
+    if args.reviewed_prompt and (len(args.files) != 1 or not is_prompt(Path(args.files[0]).as_posix())):
+        raise ValueError("--reviewed-prompt 只用于单独登记已复核的提示词文件")
     old = records.copy()
     for name in args.files:
         path = artifact(root, name)
@@ -231,7 +237,7 @@ def register(root, records, args):
         name = path.relative_to(root).as_posix()
         prev = old.get(name, {})
         checksum = digest(path)
-        check_document(root, path, lookup, require_source=prev.get("sha256") != checksum)
+        context = check_document(root, path, lookup, require_source=prev.get("sha256") != checksum)
         if args.ref is None and not args.clear_refs:
             refs = prev.get("refs", {})
         else:
@@ -246,27 +252,40 @@ def register(root, records, args):
         if path.name in ("资产设定.json", "资产登记.json", "制作计划.json", "剪辑单.md"):
             refs.update(dependencies)
             records[name] = {"sha256": checksum, "refs": refs, "auto_refs": sorted(dependencies)}
+            if path.name == "制作计划.json":
+                record_previews(records[name], prev, context, args.reviewed_shot)
         else:
             records[name] = {"sha256": checksum, "refs": refs}
+            if (is_prompt(name) and prev and not args.reviewed_prompt
+                    and (prev.get("review") or prev["sha256"] != checksum)):
+                records[name]["review"] = {"prompt": "提示词已改，核对原镜和上游决定，区分模型适配与设计变更"}
     return {"registered": [Path(p).as_posix() for p in args.files]}
 
 
-def impact(root, records, names):
-    """Trace recorded references only. A dependency calls for review, not automatic regeneration."""
-    sources = {artifact(root, name).relative_to(root).as_posix() for name in names}
-    users = defaultdict(set)
-    for name, row in records.items():
-        for ref in row.get("refs", {}):
-            users[ref].add(name)
+def trace(sources, edges, reverse):
     reached = set(sources)
     queue = deque(sources)
     while queue:
-        for name in users[queue.popleft()] - reached:
+        for name in edges[queue.popleft()] - reached:
             reached.add(name)
             queue.append(name)
-    return {"sources": sorted(sources), "unregistered": sorted(sources - records.keys()),
-            "dependents": {name: sorted(reached.intersection(records[name]["refs"]))
-                           for name in sorted(reached - sources)}}
+    return {name: sorted(reached & reverse[name]) for name in sorted(reached - sources)}
+
+
+def impact(root, records, names, shots=()):
+    """Keep upstream and downstream traversals independent, including across cycles."""
+    sources = {artifact(root, name).relative_to(root).as_posix() for name in names}
+    users, inputs = defaultdict(set), defaultdict(set)
+    for name, row in records.items():
+        for ref in row.get("refs", {}):
+            users[ref].add(name)
+            inputs[name].add(ref)
+    result = {"sources": sorted(sources), "unregistered": sorted(sources - records.keys()),
+              "dependents": trace(sources, users, inputs),
+              "upstream": trace(sources, inputs, users)}
+    if shots:
+        result["shot_context"] = shot_context(sources, shots, lambda name: local(root, name))
+    return result
 
 
 def states(root, records, full):
@@ -339,8 +358,12 @@ def cli():
             sub.add_argument("--defer", action="append", choices=(*INTAKE_FIELDS, "source", "materials", "platform"), default=[],
                              help="记录本次答为待定的字段，可重复")
         if command in ("register", "impact"):
-            sub.add_argument("files", nargs="+", help="项目相对路径，impact 从变更前的依据查下游引用")
+            sub.add_argument("files", nargs="+", help="项目相对路径，impact 从变更前的文件查上下游引用")
+        if command == "impact":
+            sub.add_argument("--shot", action="append", help="按本片镜号查前后镜与预览映射，可重复")
         if command == "register":
+            sub.add_argument("--reviewed-shot", action="append", default=[], help="登记制作计划时注明已复核的镜号，可重复")
+            sub.add_argument("--reviewed-prompt", action="store_true", help="已复核本份提示词与创作依据")
             group = sub.add_mutually_exclusive_group()
             group.add_argument("--ref", action="append")
             group.add_argument("--clear-refs", action="store_true")
@@ -411,7 +434,7 @@ def cli():
             save(local(root, STATE), state)
             return result, 0
         if args.command == "impact":
-            return impact(root, state["artifacts"], args.files), 0
+            return impact(root, state["artifacts"], args.files, args.shot), 0
         records = states(root, state["artifacts"], args.command == "check")
         pending = unregistered_files(root, records)
         if args.command == "check":
@@ -449,7 +472,9 @@ def cli():
                     elif (Path(ref).parts[0] in ("设定集", "影片") and
                           (ref in item.get("auto_refs", []) or required_record(ref, asset_dirs))):
                         problems.setdefault(ref, f"被 {name} 使用，尚未独立登记")
-            return {"checked": len(records), "unregistered": pending, "problems": problems}, int(bool(problems))
+            warnings = preview_ref_warnings(root, state["artifacts"], lambda n: local(root, n))
+            return {"checked": len(records), "unregistered": pending, "problems": problems,
+                    "review": review_items(state["artifacts"]), "preview_ref_warnings": warnings}, int(bool(problems))
         units = films(cfg["count"])
         current = next((u for u in units if (root / u) in (target, *target.parents)), None)
         if args.episode:
@@ -459,7 +484,7 @@ def cli():
         elif len(units) == 1:
             current = units[0]
         return {"project_root": str(root), "project": cfg, "films": units, "current": current,
-                "artifacts": records, "unregistered": pending}, 0
+                "artifacts": records, "unregistered": pending, "review": review_items(state["artifacts"])}, 0
 
 
 if __name__ == "__main__":
